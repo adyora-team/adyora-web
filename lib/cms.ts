@@ -73,8 +73,8 @@ export const DEFAULT_FOOTER_SETTINGS: FooterSettings = {
   footer_logo_url: DEFAULT_LOGO_URL,
   footer_description:
     'Clean fits. Better days. Contemporary streetwear and elevated essentials crafted by ADYORA.',
-  whatsapp_number: '',
-  email_address: 'support@adyora.in',
+  whatsapp_number: '9037671877',
+  email_address: 'adyoraclothing.in@gmail.com',
   address: '',
   instagram_url: '',
   facebook_url: '',

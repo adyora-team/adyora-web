@@ -25,8 +25,53 @@ const DEFAULT_PAGE_FALLBACKS: Record<
   },
   'shipping-policy': {
     title: 'Shipping Policy',
-    content:
-      '<h2>Shipping Policy</h2><p>All ADYORA orders are processed within 1–2 business days and delivered nationwide via insured express courier partners.</p>',
+    content: `
+      <p>We currently offer shipping across India, subject to service availability at your PIN code.</p>
+
+      <h3>2. Order Processing Time</h3>
+      <ul>
+        <li>Orders are generally processed within 1–3 business days after confirmation.</li>
+        <li>Orders placed on Sundays or public holidays will be processed on the next working day.</li>
+        <li>During sales, festive seasons or special promotions, processing may take additional time.</li>
+      </ul>
+
+      <h3>3. Delivery Time</h3>
+      <ul>
+        <li><strong>Kerala:</strong> Approximately 2–5 business days.</li>
+        <li><strong>Other parts of India:</strong> Approximately 4–8 business days.</li>
+        <li><strong>Remote locations:</strong> Delivery may take additional time.</li>
+      </ul>
+
+      <h3>4. Shipping Charges</h3>
+      <ul>
+        <li>Shipping charges, if applicable, will be displayed at checkout before payment.</li>
+        <li>Any applicable free-shipping offers will be mentioned on our website.</li>
+        <li>No hidden shipping charges will be added after order confirmation.</li>
+      </ul>
+
+      <h3>5. Order Tracking</h3>
+      <p>Once your order has been shipped, you will receive tracking details through SMS, WhatsApp or email, depending on availability.</p>
+      <p>You can use these details to track your order until it reaches you.</p>
+
+      <h3>6. Damaged, Defective or Incorrect Products</h3>
+      <p>If you receive a damaged, defective or incorrect product, please contact us within 48 hours of delivery.</p>
+      <p>Please share:</p>
+      <ul>
+        <li>Your order ID.</li>
+        <li>Clear photographs or an unboxing video of the package and product.</li>
+        <li>A brief description of the issue.</li>
+      </ul>
+      <p>Our team will review your complaint and assist you according to our Return and Refund Policy.</p>
+
+      <h3>9. Contact Us</h3>
+      <p>For any questions regarding shipping or delivery, please contact us:</p>
+      <p>
+        <strong>Brand:</strong> ADYORA Clothing<br />
+        <strong>Email:</strong> <a href="mailto:adyoraclothing.in@gmail.com">adyoraclothing.in@gmail.com</a><br />
+        <strong>Phone / WhatsApp:</strong> <a href="tel:9037671877">9037671877</a>, <a href="tel:9846416522">9846416522</a><br />
+        <strong>Website:</strong> <a href="https://adyora.in">https://adyora.in</a>
+      </p>
+    `.trim(),
   },
   'return-policy': {
     title: 'Return & Exchange Policy',
@@ -89,7 +134,7 @@ export default async function CmsContentPage({
         </h1>
         <div className="mt-3 h-[2px] w-10 bg-[#080808]" />
         <div
-          className="prose prose-sm mt-8 max-w-none text-xs sm:text-sm leading-relaxed text-neutral-700 [&_h2]:mt-6 [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-black [&_h2]:uppercase [&_h2]:text-[#080808] [&_p]:mb-4"
+          className="prose prose-sm mt-8 max-w-none text-xs sm:text-sm leading-relaxed text-neutral-700 [&_h2]:mt-6 [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-black [&_h2]:uppercase [&_h2]:text-[#080808] [&_h3]:mt-6 [&_h3]:mb-2 [&_h3]:text-sm sm:[&_h3]:text-base [&_h3]:font-black [&_h3]:uppercase [&_h3]:text-[#080808] [&_p]:mb-4 [&_ul]:mb-5 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-1.5 [&_li]:text-neutral-700 [&_a]:text-[#0066FF] [&_a]:underline [&_a]:font-medium hover:[&_a]:text-[#080808]"
           dangerouslySetInnerHTML={{ __html: htmlContent }}
         />
       </div>
