@@ -69,4 +69,85 @@ html.intro-already-seen #adyora-preloader {
   animation: preloader-bar 1.25s cubic-bezier(0.65, 0, 0.35, 1) forwards;
 }
 
+/* ==========================================================================
+   GLOBAL PRINT STYLES FOR SHIPPING & THERMAL LABELS
+   Guarantees 100% clean, single-page printing with all control bars hidden.
+   ========================================================================== */
+@media print {
+  *, *::before, *::after {
+    box-sizing: border-box !important;
+  }
+
+  html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background-color: #ffffff !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Completely strip out all navigation, headers, sidebars & control buttons */
+  header, nav, aside, footer,
+  .print-hidden,
+  .print\:hidden,
+  [data-print-hidden="true"] {
+    display: none !important;
+    visibility: hidden !important;
+    height: 0 !important;
+    max-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+  }
+
+  /* Reset outer shell margins and padding */
+  .min-h-screen,
+  body > div,
+  main,
+  .lg\:pl-64 {
+    min-height: 0 !important;
+    height: auto !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+  }
+
+  /* Container for individual shipping labels */
+  .label-page-container {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    page-break-after: always !important;
+    break-after: page !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    display: flex !important;
+    justify-content: center !important;
+    align-items: flex-start !important;
+    width: 100% !important;
+  }
+
+  .label-page-container:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+
+  /* Individual Label Card */
+  .shipping-label-card {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    box-sizing: border-box !important;
+    margin: 0 auto !important;
+    background-color: #ffffff !important;
+    color: #000000 !important;
+  }
+}
+
+
 

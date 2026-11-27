@@ -83,7 +83,7 @@ export function ShippingLabel({ order, settings, mode = 'thermal' }: ShippingLab
 
   return (
     <div
-      className={`mx-auto bg-white text-black font-sans leading-tight border-2 border-black print:border-2 print:border-black ${
+      className={`shipping-label-card mx-auto bg-white text-black font-sans leading-tight border-2 border-black print:border-2 print:border-black ${
         isThermal
           ? 'w-[360px] max-w-full p-3.5 text-[11px]'
           : 'w-full max-w-[460px] p-5 text-[12px] shadow-sm'

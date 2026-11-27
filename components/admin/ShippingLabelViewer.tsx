@@ -50,50 +50,26 @@ export function ShippingLabelViewer({ orders, settings }: ShippingLabelViewerPro
   };
 
   return (
-    <div className="min-h-screen bg-neutral-100 text-[#080808]">
-      {/* Dynamic Print CSS for chosen format */}
-      <style jsx global>{`
-        @media print {
-          *, *::before, *::after {
-            box-sizing: border-box !important;
-          }
-          html, body {
-            background-color: #ffffff !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            width: 100% !important;
-            height: auto !important;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-          }
-          nav, header, aside, .print-hidden, .print\\:hidden {
-            display: none !important;
-          }
-          @page {
-            size: ${mode === 'thermal' ? '4in 6in' : 'A4 portrait'};
-            margin: ${mode === 'thermal' ? '0mm' : '8mm'};
-          }
-          .label-page-container {
-            page-break-inside: avoid !important;
-            break-inside: avoid !important;
-            page-break-after: always !important;
-            break-after: page !important;
-            margin: 0 auto !important;
-            padding: ${mode === 'thermal' ? '3mm 0' : '0'} !important;
-            display: flex !important;
-            justify-content: center !important;
-            align-items: flex-start !important;
-            width: 100% !important;
-          }
-          .label-page-container:last-child {
-            page-break-after: avoid !important;
-            break-after: avoid !important;
-          }
-        }
-      `}</style>
+    <div className="min-h-screen bg-neutral-100 text-[#080808] print:min-h-0 print:bg-white print:p-0 print:m-0">
+      {/* Page Size & Print Setup */}
+      <style
+        dangerouslySetInnerHTML={{
+          __html: `
+            @media print {
+              @page {
+                size: ${mode === 'thermal' ? '4in 6in' : 'A4 portrait'};
+                margin: ${mode === 'thermal' ? '0mm' : '8mm'};
+              }
+            }
+          `,
+        }}
+      />
 
       {/* Control Header (Hidden when printing) */}
-      <header className="print-hidden sticky top-0 z-50 border-b border-neutral-300 bg-white shadow-sm">
+      <header
+        data-print-hidden="true"
+        className="print:hidden print-hidden sticky top-0 z-50 border-b border-neutral-300 bg-white shadow-sm"
+      >
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
             <Link
