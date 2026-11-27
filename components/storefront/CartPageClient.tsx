@@ -53,21 +53,47 @@ export function CartPageClient({
         Shopping Bag
       </h1>
 
-      {freeShippingThreshold > 0 && (
-        <div className="mt-4 border border-[#E5E5E5] bg-[#F4F4F4]/60 px-4 py-3 text-xs">
-          {remainingForFreeShipping > 0 ? (
-            <p>
-              Add{' '}
-              <span className="font-extrabold text-[#0066FF]">
-                {currencySymbol}
-                {remainingForFreeShipping.toLocaleString('en-IN')}
-              </span>{' '}
-              more to unlock <strong>FREE SHIPPING</strong>.
-            </p>
-          ) : (
-            <p className="font-bold text-emerald-700">
-              You have unlocked FREE SHIPPING on this order!
-            </p>
+      {cart.length > 0 && (
+        <div className="mt-4 border border-[#E5E5E5] bg-[#FAFAFA] p-4 text-xs">
+          <div className="mb-2 flex items-center justify-between">
+            {freeShippingThreshold <= 0 ? (
+              <span className="font-extrabold uppercase tracking-wider text-emerald-700">
+                🎉 FREE DELIVERY ON ALL ORDERS
+              </span>
+            ) : remainingForFreeShipping <= 0 ? (
+              <span className="font-extrabold uppercase tracking-wider text-emerald-700">
+                🎉 YOU UNLOCKED FREE DELIVERY ON THIS ORDER!
+              </span>
+            ) : (
+              <span>
+                Add{' '}
+                <strong className="text-[#0066FF]">
+                  {currencySymbol}
+                  {remainingForFreeShipping.toLocaleString('en-IN')}
+                </strong>{' '}
+                more to unlock <strong className="uppercase">FREE DELIVERY</strong>.
+              </span>
+            )}
+            {freeShippingThreshold > 0 && (
+              <span className="text-[11px] font-bold text-neutral-500">
+                {Math.min(100, Math.round((cartSubtotal / freeShippingThreshold) * 100))}%
+              </span>
+            )}
+          </div>
+          {freeShippingThreshold > 0 && (
+            <div className="h-2 w-full overflow-hidden rounded-full bg-neutral-200">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  remainingForFreeShipping <= 0 ? 'bg-emerald-600' : 'bg-[#080808]'
+                }`}
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.round((cartSubtotal / freeShippingThreshold) * 100)
+                  )}%`,
+                }}
+              />
+            </div>
           )}
         </div>
       )}

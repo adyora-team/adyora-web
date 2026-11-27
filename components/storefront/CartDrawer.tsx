@@ -6,7 +6,17 @@ import { X, Plus, Minus, ShoppingBag, Trash2, ArrowRight } from 'lucide-react';
 import { useStore } from './StoreContext';
 import { getOptimizedCloudinaryUrl } from '@/lib/cloudinary';
 
-export function CartDrawer({ currencySymbol = '₹' }: { currencySymbol?: string }) {
+interface CartDrawerProps {
+  currencySymbol?: string;
+  freeShippingThreshold?: number;
+  shippingFlatRate?: number;
+}
+
+export function CartDrawer({
+  currencySymbol = '₹',
+  freeShippingThreshold = 1999,
+  shippingFlatRate = 0,
+}: CartDrawerProps) {
   const {
     cart,
     cartCount,
@@ -18,6 +28,15 @@ export function CartDrawer({ currencySymbol = '₹' }: { currencySymbol?: string
   } = useStore();
 
   if (!isCartOpen) return null;
+
+  const isFreeShipping =
+    freeShippingThreshold <= 0 || cartSubtotal >= freeShippingThreshold;
+  const remainingForFreeShipping = Math.max(0, freeShippingThreshold - cartSubtotal);
+  const progressPercent =
+    freeShippingThreshold > 0
+      ? Math.min(100, Math.round((cartSubtotal / freeShippingThreshold) * 100))
+      : 100;
+  const shippingFee = isFreeShipping ? 0 : shippingFlatRate;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-[1px]">
@@ -44,6 +63,47 @@ export function CartDrawer({ currencySymbol = '₹' }: { currencySymbol?: string
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {/* Free Shipping Progress Indicator */}
+        {cart.length > 0 && (
+          <div className="border-b border-[#E5E5E5] bg-[#FAFAFA] px-6 py-3.5">
+            <div className="mb-2 flex items-center justify-between text-xs">
+              {freeShippingThreshold <= 0 ? (
+                <span className="font-extrabold uppercase tracking-wider text-emerald-700">
+                  🎉 FREE DELIVERY ON ALL ORDERS
+                </span>
+              ) : isFreeShipping ? (
+                <span className="font-extrabold uppercase tracking-wider text-emerald-700">
+                  🎉 YOU UNLOCKED FREE DELIVERY!
+                </span>
+              ) : (
+                <span>
+                  Add{' '}
+                  <strong className="text-[#0066FF]">
+                    {currencySymbol}
+                    {remainingForFreeShipping.toLocaleString('en-IN')}
+                  </strong>{' '}
+                  more for <strong className="uppercase">FREE DELIVERY</strong>
+                </span>
+              )}
+              {freeShippingThreshold > 0 && (
+                <span className="text-[11px] font-bold text-neutral-500">
+                  {progressPercent}%
+                </span>
+              )}
+            </div>
+            {freeShippingThreshold > 0 && (
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-200">
+                <div
+                  className={`h-full transition-all duration-300 ${
+                    isFreeShipping ? 'bg-emerald-600' : 'bg-[#080808]'
+                  }`}
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Cart Items */}
         <div className="flex-1 overflow-y-auto px-6 py-4">
@@ -147,19 +207,41 @@ export function CartDrawer({ currencySymbol = '₹' }: { currencySymbol?: string
 
         {/* Footer */}
         {cart.length > 0 && (
-          <div className="border-t border-[#E5E5E5] bg-[#F4F4F4]/60 px-6 py-5">
+          <div className="border-t border-[#E5E5E5] bg-[#F4F4F4]/70 px-6 py-5">
+            <div className="space-y-1.5 border-b border-[#E5E5E5] pb-3 mb-3 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-neutral-600">Subtotal</span>
+                <span className="font-bold text-[#080808]">
+                  {currencySymbol}{cartSubtotal.toLocaleString('en-IN')}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-neutral-600">Estimated Delivery</span>
+                {isFreeShipping ? (
+                  <span className="font-extrabold uppercase text-emerald-700">FREE</span>
+                ) : (
+                  <span className="font-bold text-[#080808]">
+                    {currencySymbol}{shippingFlatRate.toLocaleString('en-IN')}
+                  </span>
+                )}
+              </div>
+              {!isFreeShipping && freeShippingThreshold > 0 && (
+                <p className="text-[10px] text-neutral-500">
+                  Free shipping on orders above {currencySymbol}{freeShippingThreshold.toLocaleString('en-IN')}
+                </p>
+              )}
+            </div>
+
             <div className="mb-4 flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-neutral-600">
-                Subtotal
+              <span className="text-xs font-black uppercase tracking-wider text-[#080808]">
+                Estimated Total
               </span>
-              <span className="text-base font-extrabold text-[#080808]">
+              <span className="text-base font-black text-[#080808]">
                 {currencySymbol}
-                {cartSubtotal.toLocaleString('en-IN')}
+                {(cartSubtotal + shippingFee).toLocaleString('en-IN')}
               </span>
             </div>
-            <p className="mb-4 text-[11px] text-neutral-500">
-              Shipping and taxes calculated at checkout.
-            </p>
+
             <div className="grid grid-cols-2 gap-3">
               <Link
                 href="/cart"

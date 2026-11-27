@@ -34,27 +34,37 @@ export default function AdminSettingsPage() {
     setSaving(true);
     setStatusMsg('');
     try {
-      const supabase = createClient();
-      const { id: _unusedId, ...payload } = settings;
-      void _unusedId;
-
-      const { error } = await supabase.from('website_settings').upsert(
-        {
-          ...payload,
-          singleton_key: 'default',
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'singleton_key' }
-      );
-      if (error) throw error;
-
-      await fetch('/api/admin/revalidate', {
+      // 1. Save via Admin API route (server-side service role client & automatic cache revalidation)
+      const res = await fetch('/api/admin/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tags: ['settings'] }),
+        body: JSON.stringify(settings),
       });
 
-      setStatusMsg('Website settings saved & applied across storefront.');
+      if (!res.ok) {
+        // Fallback to direct client upsert if API route returned error
+        const supabase = createClient();
+        const { id: _unusedId, ...payload } = settings;
+        void _unusedId;
+
+        const { error } = await supabase.from('website_settings').upsert(
+          {
+            ...payload,
+            singleton_key: 'default',
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'singleton_key' }
+        );
+        if (error) throw error;
+
+        await fetch('/api/admin/revalidate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tags: ['settings'] }),
+        });
+      }
+
+      setStatusMsg('✓ Website settings, shipping rates & free delivery limit saved & applied across storefront.');
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'Save failed');
     } finally {
@@ -232,10 +242,21 @@ export default function AdminSettingsPage() {
       </div>
 
       {/* Currency, Tax & Shipping */}
-      <div className="border border-[#E5E5E5] bg-white p-6 space-y-4">
-        <h2 className="text-sm font-black uppercase tracking-wider border-b border-[#E5E5E5] pb-3">
-          2. Currency, Tax & Shipping Rules
-        </h2>
+      <div className="border border-[#E5E5E5] bg-white p-6 space-y-5">
+        <div className="flex items-center justify-between border-b border-[#E5E5E5] pb-3">
+          <div>
+            <h2 className="text-sm font-black uppercase tracking-wider text-[#080808]">
+              2. Currency, Delivery Charges & Free Shipping Limit
+            </h2>
+            <p className="mt-0.5 text-[11px] text-neutral-500">
+              Configure standard delivery charges and the minimum cart threshold for automatic free delivery.
+            </p>
+          </div>
+          <span className="bg-[#0066FF]/10 text-[#0066FF] px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider">
+            Cart &amp; Checkout Rules
+          </span>
+        </div>
+
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-5">
           <div>
             <label className="block text-[11px] font-bold uppercase text-neutral-600">
@@ -283,40 +304,74 @@ export default function AdminSettingsPage() {
             />
           </div>
 
-          <div>
-            <label className="block text-[11px] font-bold uppercase text-neutral-600">
-              Flat Shipping Rate (₹)
+          <div className="rounded border border-[#080808]/15 bg-neutral-50/60 p-2.5">
+            <label className="block text-[11px] font-extrabold uppercase text-[#080808]">
+              Delivery Charge (₹)
             </label>
             <input
               type="number"
-              step="0.01"
+              step="1"
+              min="0"
               value={settings.shipping_flat_rate}
               onChange={(e) =>
                 setSettings({
                   ...settings,
-                  shipping_flat_rate: Number(e.target.value),
+                  shipping_flat_rate: Math.max(0, Number(e.target.value)),
                 })
               }
-              className="mt-1 w-full border border-[#E5E5E5] px-3 py-2 text-xs"
+              className="mt-1 w-full border border-[#080808]/20 bg-white px-3 py-2 text-xs font-bold"
             />
+            <p className="mt-1 text-[10px] text-neutral-500 leading-tight">
+              Charged when cart subtotal is below free delivery threshold. Set 0 for free delivery on all orders.
+            </p>
           </div>
 
-          <div>
-            <label className="block text-[11px] font-bold uppercase text-neutral-600">
-              Free Shipping Above (₹)
+          <div className="rounded border border-[#0066FF]/30 bg-[#0066FF]/5 p-2.5">
+            <label className="block text-[11px] font-extrabold uppercase text-[#0066FF]">
+              Free Delivery Limit in Cart (₹)
             </label>
             <input
               type="number"
-              step="0.01"
+              step="1"
+              min="0"
               value={settings.free_shipping_threshold}
               onChange={(e) =>
                 setSettings({
                   ...settings,
-                  free_shipping_threshold: Number(e.target.value),
+                  free_shipping_threshold: Math.max(0, Number(e.target.value)),
                 })
               }
-              className="mt-1 w-full border border-[#E5E5E5] px-3 py-2 text-xs"
+              className="mt-1 w-full border border-[#0066FF]/40 bg-white px-3 py-2 text-xs font-bold text-[#0066FF]"
             />
+            <p className="mt-1 text-[10px] text-neutral-600 leading-tight">
+              Orders at or above this amount unlock 100% FREE SHIPPING in Cart Drawer &amp; Checkout.
+            </p>
+          </div>
+        </div>
+
+        {/* Live Customer Experience Preview */}
+        <div className="border border-[#E5E5E5] bg-[#FAFAFA] p-4 text-xs">
+          <div className="flex items-center gap-2 mb-1.5 font-extrabold uppercase tracking-wide text-neutral-700 text-[11px]">
+            <span>💡 Active Customer Policy Preview:</span>
+          </div>
+          <div className="space-y-1 text-neutral-600">
+            {Number(settings.free_shipping_threshold || 0) === 0 ? (
+              <p className="font-semibold text-emerald-700">
+                • <strong>All orders qualify for 100% FREE DELIVERY</strong> regardless of cart amount.
+              </p>
+            ) : (
+              <>
+                <p>
+                  • Orders <strong>below {settings.currency_symbol || '₹'}{Number(settings.free_shipping_threshold || 1999).toLocaleString('en-IN')}</strong> will incur a delivery fee of <strong>{settings.currency_symbol || '₹'}{Number(settings.shipping_flat_rate || 0).toLocaleString('en-IN')}</strong>.
+                </p>
+                <p>
+                  • Orders <strong>{settings.currency_symbol || '₹'}{Number(settings.free_shipping_threshold || 1999).toLocaleString('en-IN')} and above</strong> automatically receive <strong>FREE DELIVERY</strong>.
+                </p>
+                <p className="text-[11px] text-neutral-500">
+                  • The Shopping Bag / Cart Drawer will show an animated progress bar encouraging shoppers to add items until they reach {settings.currency_symbol || '₹'}{Number(settings.free_shipping_threshold || 1999).toLocaleString('en-IN')}.
+                </p>
+              </>
+            )}
           </div>
         </div>
       </div>

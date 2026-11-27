@@ -298,7 +298,11 @@ export function Header({ settings, navigationItems, categories }: HeaderProps) {
       )}
 
       {/* Slide-over Cart Drawer */}
-      <CartDrawer currencySymbol={settings.currency_symbol || '₹'} />
+      <CartDrawer
+        currencySymbol={settings.currency_symbol || '₹'}
+        freeShippingThreshold={Number(settings.free_shipping_threshold ?? 1999)}
+        shippingFlatRate={Number(settings.shipping_flat_rate ?? 0)}
+      />
     </>
   );
 }
