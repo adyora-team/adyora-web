@@ -7,6 +7,12 @@ import {
   FileText,
   Check,
   X,
+  Printer,
+  Calendar,
+  CheckSquare,
+  Square,
+  AlertCircle,
+  ExternalLink,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type { Order, OrderStatus, PaymentStatus } from '@/types/database';
@@ -33,6 +39,8 @@ export default function AdminOrdersPage() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [dateFilter, setDateFilter] = useState<'ALL' | 'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS'>('ALL');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
@@ -53,6 +61,24 @@ export default function AdminOrdersPage() {
     fetchOrders();
   }, []);
 
+  // Date filtering logic
+  const isToday = (d: string) =>
+    new Date(d).toDateString() === new Date().toDateString();
+  const isYesterday = (d: string) => {
+    const y = new Date();
+    y.setDate(y.getDate() - 1);
+    return new Date(d).toDateString() === y.toDateString();
+  };
+  const isLast7Days = (d: string) => {
+    const s = new Date();
+    s.setDate(s.getDate() - 7);
+    return new Date(d) >= s;
+  };
+
+  const countToday = orders.filter((o) => isToday(o.created_at)).length;
+  const countYesterday = orders.filter((o) => isYesterday(o.created_at)).length;
+  const countLast7Days = orders.filter((o) => isLast7Days(o.created_at)).length;
+
   const filteredOrders = orders.filter((o) => {
     const matchesStatus =
       statusFilter === 'ALL' || o.order_status === statusFilter;
@@ -63,8 +89,54 @@ export default function AdminOrdersPage() {
       o.customer_name.toLowerCase().includes(q) ||
       o.customer_email.toLowerCase().includes(q) ||
       o.customer_phone.toLowerCase().includes(q);
-    return matchesStatus && matchesSearch;
+
+    let matchesDate = true;
+    if (dateFilter === 'TODAY') matchesDate = isToday(o.created_at);
+    else if (dateFilter === 'YESTERDAY') matchesDate = isYesterday(o.created_at);
+    else if (dateFilter === 'LAST_7_DAYS') matchesDate = isLast7Days(o.created_at);
+
+    return matchesStatus && matchesSearch && matchesDate;
   });
+
+  // Bulk Selection Helpers
+  const toggleSelectOrder = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllInView = () => {
+    if (selectedIds.size === filteredOrders.length && filteredOrders.length > 0) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(filteredOrders.map((o) => o.id)));
+    }
+  };
+
+  const selectTodayConfirmed = () => {
+    const ids = orders
+      .filter((o) => isToday(o.created_at) && o.order_status !== 'Pending')
+      .map((o) => o.id);
+    setSelectedIds(new Set(ids));
+  };
+
+  const selectConfirmedInView = () => {
+    const ids = filteredOrders
+      .filter((o) => o.order_status !== 'Pending')
+      .map((o) => o.id);
+    setSelectedIds(new Set(ids));
+  };
+
+  const selectedOrdersList = orders.filter((o) => selectedIds.has(o.id));
+  const confirmedSelectedIds = selectedOrdersList
+    .filter((o) => o.order_status !== 'Pending')
+    .map((o) => o.id);
+  const pendingSelectedCount = selectedOrdersList.filter(
+    (o) => o.order_status === 'Pending'
+  ).length;
 
   const handleUpdateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -119,6 +191,142 @@ export default function AdminOrdersPage() {
       {statusMsg && (
         <div className="border border-[#0066FF]/30 bg-[#0066FF]/10 px-4 py-3 text-xs font-bold">
           {statusMsg}
+        </div>
+      )}
+
+      {/* Date & Quick Filters Bar (matching reference workflow) */}
+      <div className="border border-[#E5E5E5] bg-white p-4 space-y-3">
+        {/* Date Filter Tabs */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="flex items-center gap-1 font-bold uppercase tracking-wider text-neutral-500 text-[11px] mr-1">
+            <Calendar className="h-3.5 w-3.5 text-[#0066FF]" /> Date:
+          </span>
+          <button
+            type="button"
+            onClick={() => setDateFilter('ALL')}
+            className={`px-3 py-1 text-[11px] font-bold rounded-full border transition-colors ${
+              dateFilter === 'ALL'
+                ? 'bg-black text-white border-black'
+                : 'bg-neutral-50 text-neutral-700 border-neutral-300 hover:bg-neutral-100'
+            }`}
+          >
+            All Dates ({orders.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setDateFilter('TODAY')}
+            className={`px-3 py-1 text-[11px] font-bold rounded-full border transition-colors ${
+              dateFilter === 'TODAY'
+                ? 'bg-black text-white border-black'
+                : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+            }`}
+          >
+            ⚡ Today ({countToday})
+          </button>
+          <button
+            type="button"
+            onClick={() => setDateFilter('YESTERDAY')}
+            className={`px-3 py-1 text-[11px] font-bold rounded-full border transition-colors ${
+              dateFilter === 'YESTERDAY'
+                ? 'bg-black text-white border-black'
+                : 'bg-neutral-50 text-neutral-700 border-neutral-300 hover:bg-neutral-100'
+            }`}
+          >
+            Yesterday ({countYesterday})
+          </button>
+          <button
+            type="button"
+            onClick={() => setDateFilter('LAST_7_DAYS')}
+            className={`px-3 py-1 text-[11px] font-bold rounded-full border transition-colors ${
+              dateFilter === 'LAST_7_DAYS'
+                ? 'bg-black text-white border-black'
+                : 'bg-neutral-50 text-neutral-700 border-neutral-300 hover:bg-neutral-100'
+            }`}
+          >
+            Last 7 Days ({countLast7Days})
+          </button>
+        </div>
+
+        {/* Quick Select Buttons */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-neutral-100 text-xs">
+          <span className="font-bold uppercase tracking-wider text-neutral-500 text-[10px] mr-1">
+            Quick Select:
+          </span>
+          <button
+            type="button"
+            onClick={selectTodayConfirmed}
+            className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider border border-emerald-300 bg-emerald-50 text-emerald-800 rounded hover:bg-emerald-100"
+          >
+            ⚡ Today's Confirmed
+          </button>
+          <button
+            type="button"
+            onClick={selectConfirmedInView}
+            className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider border border-neutral-300 bg-neutral-50 text-neutral-800 rounded hover:bg-neutral-100"
+          >
+            ✓ Confirmed In View
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedIds(new Set(filteredOrders.map((o) => o.id)))}
+            className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider border border-neutral-300 bg-white text-neutral-700 rounded hover:bg-neutral-50"
+          >
+            All In View ({filteredOrders.length})
+          </button>
+          {selectedIds.size > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-red-600 hover:underline"
+            >
+              Clear Selection
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Floating / Sticky Bulk Label Action Banner */}
+      {selectedIds.size > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-2 border-black bg-neutral-900 p-4 text-white shadow-lg">
+          <div className="flex items-center gap-3">
+            <span className="bg-white text-black text-xs font-black px-2.5 py-1 uppercase">
+              {selectedIds.size} Selected
+            </span>
+            <div className="text-xs">
+              <span className="font-bold">
+                {confirmedSelectedIds.length} Ready for Shipping Label
+              </span>
+              {pendingSelectedCount > 0 && (
+                <span className="text-amber-300 ml-2 text-[11px]">
+                  ({pendingSelectedCount} pending order(s) excluded)
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {confirmedSelectedIds.length > 0 ? (
+              <Link
+                href={`/admin/orders/labels?ids=${confirmedSelectedIds.join(',')}`}
+                target="_blank"
+                className="inline-flex items-center gap-2 bg-[#0066FF] px-4 py-2 text-xs font-black uppercase tracking-wider text-white hover:bg-blue-600 shadow"
+              >
+                <Printer className="h-4 w-4" />
+                Print Selected Labels ({confirmedSelectedIds.length})
+              </Link>
+            ) : (
+              <span className="text-xs text-neutral-400 italic">
+                No confirmed orders in selection (pending orders cannot print labels)
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              className="border border-white/30 px-3 py-2 text-xs font-bold uppercase hover:bg-white/10"
+            >
+              Deselect All
+            </button>
+          </div>
         </div>
       )}
 
@@ -354,6 +562,18 @@ export default function AdminOrdersPage() {
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-[#E5E5E5] bg-[#F4F4F4] text-[10px] font-bold uppercase tracking-wider text-neutral-600">
+                  <th className="px-3 py-3 w-8 text-center">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all orders in view"
+                      checked={
+                        filteredOrders.length > 0 &&
+                        selectedIds.size === filteredOrders.length
+                      }
+                      onChange={toggleSelectAllInView}
+                      className="h-3.5 w-3.5 cursor-pointer accent-[#080808]"
+                    />
+                  </th>
                   <th className="px-4 py-3">Order #</th>
                   <th className="px-4 py-3">Customer</th>
                   <th className="px-4 py-3">Items</th>
@@ -365,58 +585,96 @@ export default function AdminOrdersPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5E5E5]">
-                {filteredOrders.map((order) => (
-                  <tr key={order.id} className="hover:bg-[#F4F4F4]/30">
-                    <td className="px-4 py-3 font-extrabold">
-                      {order.order_number}
-                    </td>
-                    <td className="px-4 py-3">
-                      <p className="font-bold">{order.customer_name}</p>
-                      <p className="text-[11px] text-neutral-500">
-                        {order.customer_email}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3">
-                      {(order.order_items || []).length} items
-                    </td>
-                    <td className="px-4 py-3 font-extrabold">
-                      ₹{Number(order.total_amount).toLocaleString('en-IN')}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`px-2 py-0.5 text-[10px] font-bold uppercase ${
-                          order.payment_status === 'Paid'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800'
-                        }`}
-                      >
-                        {order.payment_status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 font-bold">
-                      {order.order_status}
-                    </td>
-                    <td className="px-4 py-3 text-neutral-500">
-                      {new Date(order.created_at).toLocaleDateString('en-IN')}
-                    </td>
-                    <td className="px-4 py-3 text-right space-x-2">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedOrder({ ...order })}
-                        className="border border-[#080808] bg-[#080808] px-3 py-1 text-[11px] font-bold uppercase text-white hover:bg-[#0066FF]"
-                      >
-                        Manage
-                      </button>
-                      <Link
-                        href={`/orders/${order.id}/invoice`}
-                        target="_blank"
-                        className="inline-block border border-[#E5E5E5] px-2.5 py-1 text-[11px] font-bold uppercase"
-                      >
-                        Invoice
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
+                {filteredOrders.map((order) => {
+                  const isSelected = selectedIds.has(order.id);
+                  const isPending = order.order_status === 'Pending';
+
+                  return (
+                    <tr
+                      key={order.id}
+                      className={`hover:bg-[#F4F4F4]/50 transition-colors ${
+                        isSelected ? 'bg-neutral-50' : ''
+                      }`}
+                    >
+                      <td className="px-3 py-3 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select order ${order.order_number}`}
+                          checked={isSelected}
+                          onChange={() => toggleSelectOrder(order.id)}
+                          className="h-3.5 w-3.5 cursor-pointer accent-[#080808]"
+                        />
+                      </td>
+                      <td className="px-4 py-3 font-extrabold">
+                        {order.order_number}
+                      </td>
+                      <td className="px-4 py-3">
+                        <p className="font-bold">{order.customer_name}</p>
+                        <p className="text-[11px] text-neutral-500">
+                          {order.customer_email}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3">
+                        {(order.order_items || []).length} items
+                      </td>
+                      <td className="px-4 py-3 font-extrabold">
+                        ₹{Number(order.total_amount).toLocaleString('en-IN')}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            order.payment_status === 'Paid'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {order.payment_status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-bold">
+                        {order.order_status}
+                      </td>
+                      <td className="px-4 py-3 text-neutral-500">
+                        {new Date(order.created_at).toLocaleDateString('en-IN')}
+                      </td>
+                      <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedOrder({ ...order })}
+                          className="border border-[#080808] bg-[#080808] px-2.5 py-1 text-[11px] font-bold uppercase text-white hover:bg-[#0066FF]"
+                        >
+                          Manage
+                        </button>
+                        <Link
+                          href={`/orders/${order.id}/invoice`}
+                          target="_blank"
+                          className="inline-block border border-[#E5E5E5] px-2 py-1 text-[11px] font-bold uppercase hover:bg-neutral-50"
+                        >
+                          Invoice
+                        </Link>
+                        {isPending ? (
+                          <span
+                            title="Only confirmed orders can generate shipping labels"
+                            className="inline-flex items-center gap-1 border border-neutral-200 bg-neutral-100 px-2 py-1 text-[10px] font-bold uppercase text-neutral-400 cursor-not-allowed"
+                          >
+                            <Printer className="h-3 w-3 opacity-50" />
+                            Pending
+                          </span>
+                        ) : (
+                          <Link
+                            href={`/admin/orders/${order.id}/label`}
+                            target="_blank"
+                            title="Print Packing & Shipping Label (Thermal 4x6 / A4)"
+                            className="inline-flex items-center gap-1 border border-black bg-white px-2 py-1 text-[11px] font-bold uppercase text-black hover:bg-black hover:text-white transition-colors"
+                          >
+                            <Printer className="h-3 w-3" />
+                            Print Label
+                          </Link>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
