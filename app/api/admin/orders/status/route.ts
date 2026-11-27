@@ -90,24 +90,51 @@ export async function POST(req: NextRequest) {
     }
 
     if (templateType) {
-      await sendTransactionalEmail({
-        toEmail: updatedOrder.customer_email,
-        toName: updatedOrder.customer_name,
-        templateType,
-        orderId: updatedOrder.id,
-        variables: {
-          customerName: updatedOrder.customer_name,
-          orderNumber: updatedOrder.order_number,
-          totalAmount: `₹${Number(updatedOrder.total_amount).toLocaleString(
-            'en-IN'
-          )}`,
-          refundAmount: `₹${Number(updatedOrder.total_amount).toLocaleString(
-            'en-IN'
-          )}`,
-          trackingNumber: updatedOrder.tracking_number,
-          courierName: updatedOrder.courier_name,
-        },
-      });
+      const formattedTotal = `₹${Number(updatedOrder.total_amount).toLocaleString('en-IN')}`;
+      const emailPromises = [
+        sendTransactionalEmail({
+          toEmail: updatedOrder.customer_email,
+          toName: updatedOrder.customer_name,
+          templateType,
+          orderId: updatedOrder.id,
+          variables: {
+            customerName: updatedOrder.customer_name,
+            orderNumber: updatedOrder.order_number,
+            totalAmount: formattedTotal,
+            refundAmount: formattedTotal,
+            trackingNumber: updatedOrder.tracking_number,
+            courierName: updatedOrder.courier_name,
+          },
+        }),
+      ];
+
+      // If transitioned to Confirmed from non-confirmed, also notify admin inbox
+      if (nextOrderStatus === 'Confirmed' && previousOrder.order_status !== 'Confirmed') {
+        const adminAlertEmail =
+          process.env.ADMIN_ALERT_EMAIL || 'adyoraclothing.in@gmail.com';
+        const shippingSummary = updatedOrder.shipping_address
+          ? `${updatedOrder.shipping_address.city || ''}, ${updatedOrder.shipping_address.state || ''} - ${updatedOrder.shipping_address.postal_code || ''}`.trim()
+          : '';
+
+        emailPromises.push(
+          sendTransactionalEmail({
+            toEmail: adminAlertEmail,
+            toName: 'ADYORA Admin',
+            templateType: 'admin_new_order',
+            orderId: updatedOrder.id,
+            variables: {
+              customerName: updatedOrder.customer_name,
+              customerEmail: updatedOrder.customer_email,
+              customerPhone: updatedOrder.customer_phone,
+              orderNumber: updatedOrder.order_number,
+              totalAmount: formattedTotal,
+              shippingAddressSummary: shippingSummary,
+            },
+          })
+        );
+      }
+
+      await Promise.allSettled(emailPromises);
     }
 
     return NextResponse.json({ order: updatedOrder, emailTriggered: templateType });

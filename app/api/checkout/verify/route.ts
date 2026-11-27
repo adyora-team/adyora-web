@@ -157,9 +157,16 @@ export async function POST(req: NextRequest) {
 
     revalidateTag('products');
 
-    // 6. Send Order Confirmation & Payment Confirmation emails via Brevo
+    // 6. Send Customer & Admin Transactional Emails via Brevo
     const formattedTotal = `₹${Number(order.total_amount).toLocaleString('en-IN')}`;
+    const adminAlertEmail =
+      process.env.ADMIN_ALERT_EMAIL || 'adyoraclothing.in@gmail.com';
+    const shippingSummary = order.shipping_address
+      ? `${order.shipping_address.city || ''}, ${order.shipping_address.state || ''} - ${order.shipping_address.postal_code || ''}`.trim()
+      : '';
+
     await Promise.allSettled([
+      // Customer: Order Confirmed Email
       sendTransactionalEmail({
         toEmail: order.customer_email,
         toName: order.customer_name,
@@ -171,6 +178,7 @@ export async function POST(req: NextRequest) {
           totalAmount: formattedTotal,
         },
       }),
+      // Customer: Payment Confirmed Email
       sendTransactionalEmail({
         toEmail: order.customer_email,
         toName: order.customer_name,
@@ -180,6 +188,21 @@ export async function POST(req: NextRequest) {
           customerName: order.customer_name,
           orderNumber: order.order_number,
           totalAmount: formattedTotal,
+        },
+      }),
+      // Admin: New Order Alert Email
+      sendTransactionalEmail({
+        toEmail: adminAlertEmail,
+        toName: 'ADYORA Admin',
+        templateType: 'admin_new_order',
+        orderId: order.id,
+        variables: {
+          customerName: order.customer_name,
+          customerEmail: order.customer_email,
+          customerPhone: order.customer_phone,
+          orderNumber: order.order_number,
+          totalAmount: formattedTotal,
+          shippingAddressSummary: shippingSummary,
         },
       }),
     ]);

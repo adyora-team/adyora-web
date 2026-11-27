@@ -9,7 +9,8 @@ export type BrevoTemplateType =
   | 'order_shipped'
   | 'order_delivered'
   | 'order_cancelled'
-  | 'refund_confirmation';
+  | 'refund_confirmation'
+  | 'admin_new_order';
 
 interface SendBrevoEmailParams {
   toEmail: string;
@@ -18,12 +19,15 @@ interface SendBrevoEmailParams {
   orderId?: string | null;
   variables?: {
     customerName?: string;
+    customerEmail?: string;
+    customerPhone?: string;
     orderNumber?: string;
     totalAmount?: string;
     trackingNumber?: string;
     courierName?: string;
     actionUrl?: string;
     itemsSummaryHtml?: string;
+    shippingAddressSummary?: string;
     refundAmount?: string;
   };
 }
@@ -123,6 +127,24 @@ function renderAdyoraEmailTemplate(
       bodyHtml = `<p>Hi ${name},</p><p>A refund of <strong>${vars.refundAmount || total}</strong> for order <strong>#${orderNo}</strong> has been processed. Please allow 5–7 business days for the amount to reflect in your original payment method.</p>`;
       ctaText = 'VIEW ACCOUNT';
       ctaUrl = `${siteUrl}/account`;
+      break;
+
+    case 'admin_new_order':
+      subject = `🚨 New Order Received — #${orderNo} (${total}) | ADYORA Admin`;
+      headline = `NEW ORDER #${orderNo} RECEIVED.`;
+      bodyHtml = `
+        <p>A new order has been placed and confirmed on the ADYORA store.</p>
+        <div style="background-color:#F9F9F9;border:1px solid #E5E5E5;padding:16px;margin:16px 0;font-size:13px;line-height:1.6;">
+          <p style="margin:0 0 6px 0;"><strong>Customer Name:</strong> ${name}</p>
+          <p style="margin:0 0 6px 0;"><strong>Email:</strong> ${vars.customerEmail || '-'}</p>
+          <p style="margin:0 0 6px 0;"><strong>Phone:</strong> ${vars.customerPhone || '-'}</p>
+          <p style="margin:0 0 6px 0;"><strong>Total Paid:</strong> ${total}</p>
+          ${vars.shippingAddressSummary ? `<p style="margin:0 0 6px 0;"><strong>Delivery Destination:</strong> ${vars.shippingAddressSummary}</p>` : ''}
+        </div>
+        ${vars.itemsSummaryHtml || ''}
+      `;
+      ctaText = 'MANAGE ORDER IN ADMIN';
+      ctaUrl = `${siteUrl}/admin/orders`;
       break;
   }
 
