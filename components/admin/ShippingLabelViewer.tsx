@@ -54,30 +54,40 @@ export function ShippingLabelViewer({ orders, settings }: ShippingLabelViewerPro
       {/* Dynamic Print CSS for chosen format */}
       <style jsx global>{`
         @media print {
-          body {
+          *, *::before, *::after {
+            box-sizing: border-box !important;
+          }
+          html, body {
             background-color: #ffffff !important;
             margin: 0 !important;
             padding: 0 !important;
+            width: 100% !important;
+            height: auto !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
           }
-          nav, header, aside, .print-hidden {
+          nav, header, aside, .print-hidden, .print\\:hidden {
             display: none !important;
           }
           @page {
             size: ${mode === 'thermal' ? '4in 6in' : 'A4 portrait'};
-            margin: ${mode === 'thermal' ? '3mm' : '10mm'};
+            margin: ${mode === 'thermal' ? '0mm' : '8mm'};
           }
           .label-page-container {
-            page-break-after: always;
-            break-after: page;
-            margin-bottom: 0 !important;
-            padding: 0 !important;
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
+            page-break-after: always !important;
+            break-after: page !important;
+            margin: 0 auto !important;
+            padding: ${mode === 'thermal' ? '3mm 0' : '0'} !important;
             display: flex !important;
             justify-content: center !important;
             align-items: flex-start !important;
+            width: 100% !important;
           }
           .label-page-container:last-child {
-            page-break-after: avoid;
-            break-after: avoid;
+            page-break-after: avoid !important;
+            break-after: avoid !important;
           }
         }
       `}</style>
@@ -185,7 +195,7 @@ export function ShippingLabelViewer({ orders, settings }: ShippingLabelViewerPro
       </header>
 
       {/* Main Label Preview Area */}
-      <main className="mx-auto max-w-5xl px-4 py-8">
+      <main className="mx-auto max-w-5xl px-4 py-8 print:p-0 print:m-0 print:max-w-none">
         <div className="space-y-8">
           {localOrders.map((ord, idx) => (
             <div key={ord.id || idx} className="label-page-container">

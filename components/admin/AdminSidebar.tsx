@@ -120,7 +120,7 @@ export function AdminSidebar({ adminEmail }: { adminEmail: string }) {
   return (
     <>
       {/* Mobile Header Bar */}
-      <div className="flex items-center justify-between bg-[#080808] px-4 py-3 text-white lg:hidden">
+      <div className="flex items-center justify-between bg-[#080808] px-4 py-3 text-white lg:hidden print:hidden">
         <img
           src={OFFICIAL_ADYORA_LOGO_URL}
           alt="ADYORA ADMIN"
@@ -136,13 +136,13 @@ export function AdminSidebar({ adminEmail }: { adminEmail: string }) {
       </div>
 
       {/* Desktop Fixed Sidebar */}
-      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:w-64">
+      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:w-64 print:hidden">
         {navContent}
       </aside>
 
       {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
+        <div className="fixed inset-0 z-50 flex lg:hidden print:hidden">
           <div
             className="fixed inset-0 bg-black/60"
             onClick={() => setMobileOpen(false)}
