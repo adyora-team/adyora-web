@@ -69,7 +69,7 @@ const DEFAULT_PAGE_FALLBACKS: Record<
         <strong>Brand:</strong> ADYORA Clothing<br />
         <strong>Email:</strong> <a href="mailto:adyoraclothing.in@gmail.com">adyoraclothing.in@gmail.com</a><br />
         <strong>Phone / WhatsApp:</strong> <a href="tel:9037671877">9037671877</a>, <a href="tel:9846416522">9846416522</a><br />
-        <strong>Website:</strong> <a href="https://adyora.in">https://adyora.in</a>
+        <strong>Website:</strong> <a href="https://www.adyoraclothing.in">https://www.adyoraclothing.in</a>
       </p>
     `.trim(),
   },

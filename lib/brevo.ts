@@ -353,7 +353,7 @@ function renderAdyoraEmailTemplate(
   const orderNo = vars.orderNumber || '';
   const total = vars.totalAmount || '';
   const subtotal = vars.subtotal || total;
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://adyora.in';
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.adyoraclothing.in';
 
   let subject = 'Notification from ADYORA';
   let badgeText = 'CONTEMPORARY STREETWEAR';
@@ -666,7 +666,7 @@ function renderAdyoraEmailTemplate(
                   <div style="font-size:11px;color:#AAAAAA;line-height:1.7;margin-bottom:18px;">
                     <strong>Email:</strong> <a href="mailto:adyoraclothing.in@gmail.com" style="color:#FFFFFF;text-decoration:none;">adyoraclothing.in@gmail.com</a> &nbsp;|&nbsp;
                     <strong>Phone / WhatsApp:</strong> <a href="tel:+919037671877" style="color:#FFFFFF;text-decoration:none;">+91 9037671877</a>, <a href="tel:+919846416522" style="color:#FFFFFF;text-decoration:none;">+91 9846416522</a><br/>
-                    <strong>Dispatch Hub:</strong> Kerala, India &nbsp;|&nbsp; <strong>Website:</strong> <a href="${siteUrl}" style="color:#0066FF;text-decoration:none;">adyora.in</a>
+                    <strong>Dispatch Hub:</strong> Kerala, India &nbsp;|&nbsp; <strong>Website:</strong> <a href="${siteUrl}" style="color:#0066FF;text-decoration:none;">adyoraclothing.in</a>
                   </div>
 
                   <!-- Quick Store Links -->
@@ -674,7 +674,7 @@ function renderAdyoraEmailTemplate(
                     <a href="${siteUrl}/shop" style="color:#CCCCCC;text-decoration:none;margin:0 8px;">SHOP</a> &bull;
                     <a href="${siteUrl}/account" style="color:#CCCCCC;text-decoration:none;margin:0 8px;">MY ACCOUNT</a> &bull;
                     <a href="${siteUrl}/pages/shipping-policy" style="color:#CCCCCC;text-decoration:none;margin:0 8px;">SHIPPING POLICY</a> &bull;
-                    <a href="${siteUrl}/pages/return-and-refund-policy" style="color:#CCCCCC;text-decoration:none;margin:0 8px;">RETURNS</a> &bull;
+                    <a href="${siteUrl}/pages/return-policy" style="color:#CCCCCC;text-decoration:none;margin:0 8px;">RETURNS</a> &bull;
                     <a href="${siteUrl}/pages/contact-us" style="color:#CCCCCC;text-decoration:none;margin:0 8px;">CONTACT</a>
                   </div>
 
