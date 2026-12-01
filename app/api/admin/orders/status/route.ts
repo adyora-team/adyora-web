@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { createClient } from '@/utils/supabase/server';
+import { createServiceRoleClient } from '@/utils/supabase/admin';
 import { sendTransactionalEmail, type BrevoTemplateType } from '@/lib/brevo';
 
 export async function POST(req: NextRequest) {
@@ -31,7 +32,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Missing orderId' }, { status: 400 });
     }
 
-    const { data: previousOrder } = await supabase
+    const supabaseAdmin = createServiceRoleClient();
+    const { data: previousOrder } = await supabaseAdmin
       .from('orders')
       .select('*')
       .eq('id', orderId)
@@ -42,7 +44,17 @@ export async function POST(req: NextRequest) {
     }
 
     const nextOrderStatus = body.order_status || previousOrder.order_status;
-    const nextPaymentStatus = body.payment_status || previousOrder.payment_status;
+    let nextPaymentStatus = body.payment_status || previousOrder.payment_status;
+
+    // If order is marked Refunded without explicit payment_status, sync payment_status to Refunded
+    if (
+      !body.payment_status &&
+      nextOrderStatus === 'Refunded' &&
+      previousOrder.order_status !== 'Refunded'
+    ) {
+      nextPaymentStatus = 'Refunded';
+    }
+
     const nextShippingStatus =
       body.shipping_status ?? previousOrder.shipping_status;
     const nextTrackingNumber =
@@ -51,7 +63,7 @@ export async function POST(req: NextRequest) {
     const nextOrderNotes = body.order_notes ?? previousOrder.order_notes;
     const nextRefundStatus = body.refund_status ?? previousOrder.refund_status;
 
-    const { data: updatedOrder, error: updateErr } = await supabase
+    const { data: updatedOrder, error: updateErr } = await supabaseAdmin
       .from('orders')
       .update({
         order_status: nextOrderStatus,
@@ -64,29 +76,28 @@ export async function POST(req: NextRequest) {
         updated_at: new Date().toISOString(),
       })
       .eq('id', orderId)
-      .select('*')
+      .select('*, order_items(*)')
       .single();
 
     if (updateErr || !updatedOrder) {
       throw new Error(updateErr?.message || 'Could not update order');
     }
 
-    // Trigger Brevo transactional email when order status changes
+    // Trigger Brevo transactional email based on which status actually changed
+    const orderStatusChanged = nextOrderStatus !== previousOrder.order_status;
+    const paymentStatusChanged =
+      nextPaymentStatus !== previousOrder.payment_status;
+
     let templateType: BrevoTemplateType | null = null;
-    if (
-      nextOrderStatus !== previousOrder.order_status ||
-      nextPaymentStatus !== previousOrder.payment_status
-    ) {
+    if (orderStatusChanged) {
       if (nextOrderStatus === 'Confirmed') templateType = 'order_confirmation';
       else if (nextOrderStatus === 'Shipped') templateType = 'order_shipped';
       else if (nextOrderStatus === 'Delivered') templateType = 'order_delivered';
       else if (nextOrderStatus === 'Cancelled') templateType = 'order_cancelled';
-      else if (
-        nextOrderStatus === 'Refunded' ||
-        nextPaymentStatus === 'Refunded'
-      ) {
-        templateType = 'refund_confirmation';
-      }
+      else if (nextOrderStatus === 'Refunded') templateType = 'refund_confirmation';
+    } else if (paymentStatusChanged) {
+      if (nextPaymentStatus === 'Paid') templateType = 'payment_confirmation';
+      else if (nextPaymentStatus === 'Refunded') templateType = 'refund_confirmation';
     }
 
     if (templateType) {
@@ -109,7 +120,7 @@ export async function POST(req: NextRequest) {
       ];
 
       // If transitioned to Confirmed from non-confirmed, also notify admin inbox
-      if (nextOrderStatus === 'Confirmed' && previousOrder.order_status !== 'Confirmed') {
+      if (orderStatusChanged && nextOrderStatus === 'Confirmed') {
         const adminAlertEmail =
           process.env.ADMIN_ALERT_EMAIL || 'adyoraclothing.in@gmail.com';
         const shippingSummary = updatedOrder.shipping_address
@@ -145,4 +156,3 @@ export async function POST(req: NextRequest) {
     );
   }
 }
-

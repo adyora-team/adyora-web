@@ -43,7 +43,88 @@ export default function AdminOrdersPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [saving, setSaving] = useState(false);
+  const [updatingRowId, setUpdatingRowId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
+
+  const getPaymentBadgeClasses = (status: PaymentStatus) => {
+    switch (status) {
+      case 'Paid':
+        return 'bg-emerald-100 text-emerald-800 border-emerald-300';
+      case 'Failed':
+        return 'bg-red-100 text-red-800 border-red-300';
+      case 'Refunded':
+        return 'bg-neutral-200 text-neutral-800 border-neutral-300';
+      default:
+        return 'bg-amber-100 text-amber-800 border-amber-300';
+    }
+  };
+
+  const getOrderStatusClasses = (status: OrderStatus) => {
+    switch (status) {
+      case 'Confirmed':
+        return 'bg-blue-50 text-blue-800 border-blue-300';
+      case 'Processing':
+        return 'bg-indigo-50 text-indigo-800 border-indigo-300';
+      case 'Shipped':
+        return 'bg-purple-50 text-purple-800 border-purple-300';
+      case 'Delivered':
+        return 'bg-emerald-100 text-emerald-800 border-emerald-300';
+      case 'Cancelled':
+        return 'bg-red-100 text-red-800 border-red-300';
+      case 'Refunded':
+        return 'bg-neutral-200 text-neutral-800 border-neutral-300';
+      default:
+        return 'bg-amber-50 text-amber-800 border-amber-300';
+    }
+  };
+
+  const handleInlineUpdate = async (
+    order: Order,
+    patch: { order_status?: OrderStatus; payment_status?: PaymentStatus }
+  ) => {
+    setUpdatingRowId(order.id);
+    setStatusMsg('');
+
+    try {
+      const res = await fetch('/api/admin/orders/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: order.id,
+          ...patch,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Update failed');
+
+      const updated: Order = data.order;
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === order.id
+            ? { ...o, ...updated, order_items: updated.order_items ?? o.order_items }
+            : o
+        )
+      );
+      if (selectedOrder?.id === order.id) {
+        setSelectedOrder((prev) =>
+          prev
+            ? { ...prev, ...updated, order_items: updated.order_items ?? prev.order_items }
+            : null
+        );
+      }
+
+      setStatusMsg(
+        data.emailTriggered
+          ? `Order #${order.order_number} updated & Brevo "${data.emailTriggered}" email sent.`
+          : `Order #${order.order_number} updated.`
+      );
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Update failed');
+    } finally {
+      setUpdatingRowId(null);
+    }
+  };
 
   const fetchOrders = async () => {
     setLoading(true);
@@ -621,18 +702,67 @@ export default function AdminOrdersPage() {
                         ₹{Number(order.total_amount).toLocaleString('en-IN')}
                       </td>
                       <td className="px-4 py-3">
-                        <span
-                          className={`px-2 py-0.5 text-[10px] font-bold uppercase ${
-                            order.payment_status === 'Paid'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
+                        <select
+                          aria-label={`Payment status for order ${order.order_number}`}
+                          value={order.payment_status}
+                          disabled={updatingRowId === order.id}
+                          onChange={(e) =>
+                            handleInlineUpdate(order, {
+                              payment_status: e.target.value as PaymentStatus,
+                            })
+                          }
+                          className={`cursor-pointer border px-2 py-1 text-[10px] font-extrabold uppercase tracking-wider focus:outline-none disabled:opacity-50 ${getPaymentBadgeClasses(
+                            order.payment_status
+                          )}`}
                         >
-                          {order.payment_status}
-                        </span>
+                          {PAYMENT_STATUSES.map((st) => (
+                            <option
+                              key={st}
+                              value={st}
+                              className="bg-white text-[#080808]"
+                            >
+                              {st}
+                            </option>
+                          ))}
+                        </select>
                       </td>
-                      <td className="px-4 py-3 font-bold">
-                        {order.order_status}
+                      <td className="px-4 py-3">
+                        <div className="flex flex-col gap-1">
+                          <select
+                            aria-label={`Order status for order ${order.order_number}`}
+                            value={order.order_status}
+                            disabled={updatingRowId === order.id}
+                            onChange={(e) =>
+                              handleInlineUpdate(order, {
+                                order_status: e.target.value as OrderStatus,
+                              })
+                            }
+                            className={`cursor-pointer border px-2.5 py-1 text-[11px] font-extrabold focus:outline-none disabled:opacity-50 ${getOrderStatusClasses(
+                              order.order_status
+                            )}`}
+                          >
+                            {ORDER_STATUSES.map((st) => (
+                              <option
+                                key={st}
+                                value={st}
+                                className="bg-white text-[#080808]"
+                              >
+                                {st}
+                              </option>
+                            ))}
+                          </select>
+                          {updatingRowId === order.id ? (
+                            <span className="text-[10px] font-semibold text-[#0066FF]">
+                              Updating...
+                            </span>
+                          ) : order.courier_name || order.tracking_number ? (
+                            <span className="text-[10px] text-neutral-500">
+                              {[order.courier_name, order.tracking_number]
+                                .filter(Boolean)
+                                .join(' • ')}
+                            </span>
+                          ) : null}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-neutral-500">
                         {new Date(order.created_at).toLocaleDateString('en-IN')}
