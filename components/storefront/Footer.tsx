@@ -178,12 +178,12 @@ export function Footer({ footer, categories }: FooterProps) {
             <p>
               Crafted by{' '}
               <a
-                href="https://ekodrix.com"
+                href="https://www.halivetech.com"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="font-bold text-white hover:text-[#0066FF] transition-colors underline decoration-white/20 underline-offset-4 hover:decoration-[#0066FF]"
               >
-                Ekodrix
+                HALIVE TECHNOLOGIES PVT LTD
               </a>
             </p>
           </div>
