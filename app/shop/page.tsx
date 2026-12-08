@@ -12,16 +12,20 @@ interface ShopPageProps {
   searchParams: Promise<{
     category?: string;
     filter?: 'new_arrivals' | 'featured' | 'best_sellers' | 'sale';
+    size?: string;
     q?: string;
     sort?: 'newest' | 'price_asc' | 'price_desc';
     page?: string;
   }>;
 }
 
+const SHOP_SIZES = ['S', 'M', 'L', 'XL', 'XXL'];
+
 export default async function ShopPage({ searchParams }: ShopPageProps) {
   const params = await searchParams;
   const page = Math.max(1, Number(params.page) || 1);
   const pageSize = 20;
+  const selectedSize = params.size ? params.size.trim().toUpperCase() : '';
 
   const [settings, categories] = await Promise.all([
     getWebsiteSettings(),
@@ -32,14 +36,26 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
     ? categories.find((c) => c.slug === params.category)
     : undefined;
 
-  const { products, total } = await getPublishedProducts({
+  const { products: rawProducts, total: rawTotal } = await getPublishedProducts({
     categoryId: activeCategory?.id,
     flag: params.filter,
     search: params.q,
     sort: params.sort || 'newest',
-    page,
-    pageSize,
+    page: selectedSize ? 1 : page,
+    pageSize: selectedSize ? 100 : pageSize,
   });
+
+  const products = selectedSize
+    ? rawProducts.filter(
+        (p) =>
+          (Array.isArray(p.sizes) &&
+            p.sizes.some((s) => s.trim().toUpperCase() === selectedSize)) ||
+          (p.product_variants || []).some(
+            (v) => v.size.trim().toUpperCase() === selectedSize
+          )
+      )
+    : rawProducts;
+  const total = selectedSize ? products.length : rawTotal;
 
   const totalPages = Math.ceil(total / pageSize);
   const currencySymbol = settings.currency_symbol || '₹';
@@ -80,6 +96,7 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
                 const sp = new URLSearchParams();
                 if (params.category) sp.set('category', params.category);
                 if (params.filter) sp.set('filter', params.filter);
+                if (selectedSize) sp.set('size', selectedSize);
                 if (params.q) sp.set('q', params.q);
                 sp.set('sort', s.key);
                 return (
@@ -127,6 +144,50 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
               ))}
             </div>
           )}
+
+          {/* Shop by Size Filter Pills */}
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider">
+            <span className="text-neutral-400 mr-1">Shop by Size:</span>
+            <Link
+              href={(() => {
+                const sp = new URLSearchParams();
+                if (params.category) sp.set('category', params.category);
+                if (params.filter) sp.set('filter', params.filter);
+                if (params.q) sp.set('q', params.q);
+                if (params.sort) sp.set('sort', params.sort);
+                const qs = sp.toString();
+                return qs ? `/shop?${qs}` : '/shop';
+              })()}
+              className={`border px-3 py-1 transition ${
+                !selectedSize
+                  ? 'border-[#080808] bg-[#080808] text-white'
+                  : 'border-[#E5E5E5] bg-white text-[#080808] hover:border-[#080808]'
+              }`}
+            >
+              All Sizes
+            </Link>
+            {SHOP_SIZES.map((sz) => {
+              const sp = new URLSearchParams();
+              if (params.category) sp.set('category', params.category);
+              if (params.filter) sp.set('filter', params.filter);
+              if (params.q) sp.set('q', params.q);
+              if (params.sort) sp.set('sort', params.sort);
+              sp.set('size', sz);
+              return (
+                <Link
+                  key={sz}
+                  href={`/shop?${sp.toString()}`}
+                  className={`border px-3 py-1 transition ${
+                    selectedSize === sz
+                      ? 'border-[#080808] bg-[#080808] text-white'
+                      : 'border-[#E5E5E5] bg-white text-[#080808] hover:border-[#080808]'
+                  }`}
+                >
+                  {sz}
+                </Link>
+              );
+            })}
+          </div>
         </div>
 
         {/* Product Grid */}
@@ -155,6 +216,7 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
                   key={product.id}
                   product={product}
                   currencySymbol={currencySymbol}
+                  selectedSize={selectedSize || undefined}
                 />
               ))}
             </div>
@@ -169,6 +231,7 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
                 const sp = new URLSearchParams();
                 if (params.category) sp.set('category', params.category);
                 if (params.filter) sp.set('filter', params.filter);
+                if (selectedSize) sp.set('size', selectedSize);
                 if (params.q) sp.set('q', params.q);
                 if (params.sort) sp.set('sort', params.sort);
                 sp.set('page', String(pageNum));

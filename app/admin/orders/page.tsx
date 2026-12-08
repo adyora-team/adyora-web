@@ -9,12 +9,18 @@ import {
   X,
   Printer,
   Calendar,
-  CheckSquare,
-  Square,
-  AlertCircle,
-  ExternalLink,
+  RefreshCw,
+  Download,
+  ShieldCheck,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
+import { getOptimizedCloudinaryUrl } from '@/lib/cloudinary';
+import {
+  formatDateIst,
+  isLast7DaysIst,
+  isTodayIst,
+  isYesterdayIst,
+} from '@/lib/date-ist';
 import type { Order, OrderStatus, PaymentStatus } from '@/types/database';
 
 const ORDER_STATUSES: OrderStatus[] = [
@@ -44,6 +50,8 @@ export default function AdminOrdersPage() {
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [saving, setSaving] = useState(false);
   const [updatingRowId, setUpdatingRowId] = useState<string | null>(null);
+  const [syncingPayments, setSyncingPayments] = useState(false);
+  const [checkingOrderId, setCheckingOrderId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
 
   const getPaymentBadgeClasses = (status: PaymentStatus) => {
@@ -132,8 +140,7 @@ export default function AdminOrdersPage() {
     const { data } = await supabase
       .from('orders')
       .select('*, order_items(*)')
-      .order('created_at', { ascending: false })
-      .limit(200);
+      .order('created_at', { ascending: false });
     setOrders((data as Order[]) || []);
     setLoading(false);
   };
@@ -142,23 +149,157 @@ export default function AdminOrdersPage() {
     fetchOrders();
   }, []);
 
-  // Date filtering logic
-  const isToday = (d: string) =>
-    new Date(d).toDateString() === new Date().toDateString();
-  const isYesterday = (d: string) => {
-    const y = new Date();
-    y.setDate(y.getDate() - 1);
-    return new Date(d).toDateString() === y.toDateString();
-  };
-  const isLast7Days = (d: string) => {
-    const s = new Date();
-    s.setDate(s.getDate() - 7);
-    return new Date(d) >= s;
+  // Strict IST (Asia/Kolkata) calendar day filters — never UTC server midnight
+  const countToday = orders.filter((o) => isTodayIst(o.created_at)).length;
+  const countYesterday = orders.filter((o) => isYesterdayIst(o.created_at)).length;
+  const countLast7Days = orders.filter((o) => isLast7DaysIst(o.created_at)).length;
+
+  // All-Time Verified Paid & Non-Cancelled Totals (1-to-1 exact match with Admin Dashboard)
+  const verifiedPaidOrders = orders.filter(
+    (o) =>
+      o.payment_status === 'Paid' &&
+      o.order_status !== 'Cancelled' &&
+      o.order_status !== 'Refunded'
+  );
+  const verifiedPaidRevenue = verifiedPaidOrders.reduce(
+    (sum, o) => sum + Number(o.total_amount || 0),
+    0
+  );
+
+  const isEligibleForLabel = (o: Order) =>
+    o.payment_status === 'Paid' &&
+    o.order_status !== 'Pending' &&
+    o.order_status !== 'Cancelled' &&
+    o.order_status !== 'Refunded';
+
+  // Layer 3 UPI Recovery: Bulk "Sync Payments" & per-order "Check Paid"
+  const handleSyncPayments = async (orderId?: string) => {
+    if (orderId) setCheckingOrderId(orderId);
+    else setSyncingPayments(true);
+    setStatusMsg('');
+
+    try {
+      const res = await fetch('/api/admin/orders/sync-payments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(orderId ? { orderId } : {}),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Payment sync failed');
+
+      if (orderId) {
+        const detail = data.details?.[0];
+        if (detail?.outcome === 'recovered_paid') {
+          setStatusMsg(
+            `✓ Order #${detail.orderNumber} verified PAID via Razorpay (${detail.note}) & confirmed!`
+          );
+        } else if (detail?.outcome === 'marked_failed') {
+          setStatusMsg(
+            `Order #${detail.orderNumber} marked Payment Failed per Razorpay.`
+          );
+        } else {
+          setStatusMsg(
+            `Order #${detail?.orderNumber || ''}: ${detail?.note || 'No captured payment found in Razorpay yet.'}`
+          );
+        }
+      } else {
+        setStatusMsg(
+          `Payment Sync complete: checked ${data.checked} order(s), recovered ${data.recovered} paid UPI/online order(s), marked ${data.markedFailed} failed.`
+        );
+      }
+
+      await fetchOrders();
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Payment sync failed');
+    } finally {
+      setSyncingPayments(false);
+      setCheckingOrderId(null);
+    }
   };
 
-  const countToday = orders.filter((o) => isToday(o.created_at)).length;
-  const countYesterday = orders.filter((o) => isYesterday(o.created_at)).length;
-  const countLast7Days = orders.filter((o) => isLast7Days(o.created_at)).length;
+  // 1-Click CSV Dispatch Manifest Export (Oldest -> Newest, strictly Paid & Confirmed)
+  const handleExportDispatchCsv = () => {
+    const sourceList =
+      selectedIds.size > 0
+        ? orders.filter((o) => selectedIds.has(o.id) && isEligibleForLabel(o))
+        : filteredOrders.filter(isEligibleForLabel);
+
+    if (sourceList.length === 0) {
+      setStatusMsg(
+        'No verified PAID & confirmed orders available to export in the dispatch manifest.'
+      );
+      return;
+    }
+
+    const sortedOldestFirst = [...sourceList].sort(
+      (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+    );
+
+    const escapeCsv = (val: unknown) => {
+      const s = String(val ?? '').replace(/\r?\n/g, ' ');
+      return `"${s.replace(/"/g, '""')}"`;
+    };
+
+    const headers = [
+      'Order Number',
+      'Order Date (IST)',
+      'Customer Name',
+      'Phone',
+      'Email',
+      'Address Line 1',
+      'Address Line 2',
+      'City',
+      'State',
+      'Pincode',
+      'Items (Qty x Name [Size / Color])',
+      'Courier',
+      'Tracking / AWB',
+      'Payment Status',
+      'Order Status',
+    ];
+
+    const rows = sortedOldestFirst.map((o) => {
+      const addr = o.shipping_address;
+      const itemsText = (o.order_items || [])
+        .map(
+          (it) =>
+            `${it.quantity}x ${it.product_name}${it.size || it.colour ? ` [${[it.size, it.colour].filter(Boolean).join(' / ')}]` : ''}`
+        )
+        .join('; ');
+
+      return [
+        o.order_number,
+        formatDateIst(o.created_at),
+        addr?.full_name || o.customer_name,
+        addr?.phone || o.customer_phone,
+        o.customer_email,
+        addr?.address_line1 || '',
+        addr?.address_line2 || '',
+        addr?.city || '',
+        addr?.state || '',
+        addr?.postal_code || '',
+        itemsText,
+        o.courier_name || '',
+        o.tracking_number || '',
+        o.payment_status,
+        o.order_status,
+      ]
+        .map(escapeCsv)
+        .join(',');
+    });
+
+    const csv = '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `adyora-dispatch-manifest-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusMsg(
+      `Exported ${sortedOldestFirst.length} verified paid order(s) to CSV dispatch manifest.`
+    );
+  };
 
   const filteredOrders = orders.filter((o) => {
     const matchesStatus =
@@ -172,9 +313,9 @@ export default function AdminOrdersPage() {
       o.customer_phone.toLowerCase().includes(q);
 
     let matchesDate = true;
-    if (dateFilter === 'TODAY') matchesDate = isToday(o.created_at);
-    else if (dateFilter === 'YESTERDAY') matchesDate = isYesterday(o.created_at);
-    else if (dateFilter === 'LAST_7_DAYS') matchesDate = isLast7Days(o.created_at);
+    if (dateFilter === 'TODAY') matchesDate = isTodayIst(o.created_at);
+    else if (dateFilter === 'YESTERDAY') matchesDate = isYesterdayIst(o.created_at);
+    else if (dateFilter === 'LAST_7_DAYS') matchesDate = isLast7DaysIst(o.created_at);
 
     return matchesStatus && matchesSearch && matchesDate;
   });
@@ -199,24 +340,22 @@ export default function AdminOrdersPage() {
 
   const selectTodayConfirmed = () => {
     const ids = orders
-      .filter((o) => isToday(o.created_at) && o.order_status !== 'Pending')
+      .filter((o) => isTodayIst(o.created_at) && isEligibleForLabel(o))
       .map((o) => o.id);
     setSelectedIds(new Set(ids));
   };
 
   const selectConfirmedInView = () => {
-    const ids = filteredOrders
-      .filter((o) => o.order_status !== 'Pending')
-      .map((o) => o.id);
+    const ids = filteredOrders.filter(isEligibleForLabel).map((o) => o.id);
     setSelectedIds(new Set(ids));
   };
 
   const selectedOrdersList = orders.filter((o) => selectedIds.has(o.id));
   const confirmedSelectedIds = selectedOrdersList
-    .filter((o) => o.order_status !== 'Pending')
+    .filter(isEligibleForLabel)
     .map((o) => o.id);
   const pendingSelectedCount = selectedOrdersList.filter(
-    (o) => o.order_status === 'Pending'
+    (o) => !isEligibleForLabel(o)
   ).length;
 
   const handleUpdateOrder = async (e: React.FormEvent) => {
@@ -260,13 +399,48 @@ export default function AdminOrdersPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <p className="text-[10px] font-extrabold uppercase tracking-[0.25em] text-[#0066FF]">
-          FULFILLMENT & DISPATCH
-        </p>
-        <h1 className="mt-1 text-2xl font-black uppercase tracking-tight">
-          Order Management
-        </h1>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end justify-between">
+        <div>
+          <p className="text-[10px] font-extrabold uppercase tracking-[0.25em] text-[#0066FF]">
+            FULFILLMENT, UPI RECOVERY &amp; DISPATCH (IST)
+          </p>
+          <h1 className="mt-1 text-2xl font-black uppercase tracking-tight">
+            Order Management
+          </h1>
+          <p className="mt-1 text-xs text-neutral-600">
+            Verified Paid (All Time):{' '}
+            <strong className="text-[#080808]">
+              ₹{verifiedPaidRevenue.toLocaleString('en-IN')}
+            </strong>{' '}
+            across{' '}
+            <strong className="text-[#080808]">
+              {verifiedPaidOrders.length} paid order{verifiedPaidOrders.length === 1 ? '' : 's'}
+            </strong>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={syncingPayments}
+            onClick={() => handleSyncPayments()}
+            className="inline-flex items-center gap-1.5 border border-[#0066FF] bg-[#0066FF]/10 px-3.5 py-2 text-[11px] font-extrabold uppercase tracking-wider text-[#0066FF] hover:bg-[#0066FF] hover:text-white transition-colors disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${syncingPayments ? 'animate-spin' : ''}`}
+            />
+            <span>{syncingPayments ? 'Syncing Razorpay...' : 'Sync Payments'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportDispatchCsv}
+            className="inline-flex items-center gap-1.5 border border-[#080808] bg-white px-3.5 py-2 text-[11px] font-extrabold uppercase tracking-wider text-[#080808] hover:bg-[#080808] hover:text-white transition-colors"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export CSV Manifest</span>
+          </button>
+        </div>
       </div>
 
       {statusMsg && (
@@ -476,6 +650,84 @@ export default function AdminOrdersPage() {
             </div>
           </div>
 
+          {/* Inspect Ordered Items with Color-Matched Images & Exact Price Breakdown */}
+          {Array.isArray(selectedOrder.order_items) &&
+            selectedOrder.order_items.length > 0 && (
+              <div className="border border-[#E5E5E5] bg-[#FAFAFA] p-4 space-y-3">
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-neutral-500">
+                  Ordered Items &amp; Variant Inspection
+                </p>
+                <div className="divide-y divide-[#E5E5E5]">
+                  {selectedOrder.order_items.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-3 py-2 text-xs"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        {item.image_url ? (
+                          <img
+                            src={getOptimizedCloudinaryUrl(item.image_url, {
+                              width: 400,
+                            })}
+                            alt={item.product_name}
+                            className="h-12 w-10 flex-shrink-0 object-cover border border-[#E5E5E5] bg-white"
+                          />
+                        ) : (
+                          <div className="flex h-12 w-10 flex-shrink-0 items-center justify-center border border-[#E5E5E5] bg-white text-[8px] font-bold text-neutral-400">
+                            ADY
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-extrabold uppercase truncate">
+                            {item.product_name}
+                          </p>
+                          <p className="text-[11px] text-neutral-600">
+                            Qty: <strong>{item.quantity}</strong>
+                            {item.size ? ` • Size: ${item.size}` : ''}
+                            {item.colour ? ` • Color: ${item.colour}` : ''}
+                            {item.sku ? ` • SKU: ${item.sku}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="font-extrabold flex-shrink-0">
+                        ₹{Number(item.line_total).toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-4 border-t border-[#E5E5E5] pt-2 text-[11px] text-neutral-600">
+                  <span>
+                    Items Subtotal:{' '}
+                    <strong className="text-[#080808]">
+                      ₹{Number(selectedOrder.subtotal || 0).toLocaleString('en-IN')}
+                    </strong>
+                  </span>
+                  {Number(selectedOrder.discount_amount || 0) > 0 && (
+                    <span className="text-emerald-700">
+                      Discount:{' '}
+                      <strong>
+                        -₹{Number(selectedOrder.discount_amount).toLocaleString('en-IN')}
+                      </strong>
+                    </span>
+                  )}
+                  <span>
+                    Shipping:{' '}
+                    <strong className="text-[#080808]">
+                      {Number(selectedOrder.shipping_amount || 0) === 0
+                        ? 'FREE'
+                        : `₹${Number(selectedOrder.shipping_amount).toLocaleString('en-IN')}`}
+                    </strong>
+                  </span>
+                  <span>
+                    Total:{' '}
+                    <strong className="text-[#080808]">
+                      ₹{Number(selectedOrder.total_amount || 0).toLocaleString('en-IN')}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            )}
+
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <div>
               <label className="block text-[11px] font-bold uppercase text-neutral-600">
@@ -668,7 +920,10 @@ export default function AdminOrdersPage() {
               <tbody className="divide-y divide-[#E5E5E5]">
                 {filteredOrders.map((order) => {
                   const isSelected = selectedIds.has(order.id);
-                  const isPending = order.order_status === 'Pending';
+                  const canPrintLabel = isEligibleForLabel(order);
+                  const needsPaymentCheck =
+                    order.payment_status === 'Pending' ||
+                    order.payment_status === 'Failed';
 
                   return (
                     <tr
@@ -765,9 +1020,21 @@ export default function AdminOrdersPage() {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-neutral-500">
-                        {new Date(order.created_at).toLocaleDateString('en-IN')}
+                        {formatDateIst(order.created_at)}
                       </td>
                       <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                        {needsPaymentCheck && (
+                          <button
+                            type="button"
+                            disabled={checkingOrderId === order.id}
+                            onClick={() => handleSyncPayments(order.id)}
+                            title="Verify directly with Razorpay API whether customer completed UPI/online payment"
+                            className="inline-flex items-center gap-1 border border-[#0066FF] bg-[#0066FF]/10 px-2 py-1 text-[10px] font-extrabold uppercase text-[#0066FF] hover:bg-[#0066FF] hover:text-white transition-colors disabled:opacity-50"
+                          >
+                            <ShieldCheck className="h-3 w-3" />
+                            {checkingOrderId === order.id ? 'Checking...' : 'Check Paid'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setSelectedOrder({ ...order })}
@@ -782,13 +1049,13 @@ export default function AdminOrdersPage() {
                         >
                           Invoice
                         </Link>
-                        {isPending ? (
+                        {!canPrintLabel ? (
                           <span
-                            title="Only confirmed orders can generate shipping labels"
+                            title="Only verified PAID & confirmed orders can generate shipping labels"
                             className="inline-flex items-center gap-1 border border-neutral-200 bg-neutral-100 px-2 py-1 text-[10px] font-bold uppercase text-neutral-400 cursor-not-allowed"
                           >
                             <Printer className="h-3 w-3 opacity-50" />
-                            Pending
+                            Unpaid
                           </span>
                         ) : (
                           <Link

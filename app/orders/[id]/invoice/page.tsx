@@ -110,12 +110,19 @@ export default async function OrderInvoicePage({
               Fulfillment Details
             </h2>
             <p className="mt-1.5">
-              Order Status: <strong>{typedOrder.order_status}</strong>
+              Order Status:{' '}
+              <strong>
+                {typedOrder.payment_status === 'Failed'
+                  ? 'Payment Failed (Unconfirmed)'
+                  : typedOrder.payment_status === 'Pending'
+                  ? 'Payment Pending (Unconfirmed)'
+                  : typedOrder.order_status}
+              </strong>
             </p>
-            {typedOrder.courier_name && (
+            {typedOrder.payment_status === 'Paid' && typedOrder.courier_name && (
               <p>Courier: {typedOrder.courier_name}</p>
             )}
-            {typedOrder.tracking_number && (
+            {typedOrder.payment_status === 'Paid' && typedOrder.tracking_number && (
               <p>Tracking No: {typedOrder.tracking_number}</p>
             )}
           </div>

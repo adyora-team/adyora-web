@@ -50,7 +50,7 @@ export default async function AdminBatchOrdersLabelPage({
       .from('orders')
       .select('*, order_items(*)')
       .in('id', orderIds)
-      .order('created_at', { ascending: false }),
+      .order('created_at', { ascending: true }), // Strictly Oldest -> Newest packing print order
     getWebsiteSettings(),
   ]);
 

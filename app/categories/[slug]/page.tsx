@@ -10,6 +10,8 @@ import {
   getWebsiteSettings,
 } from '@/lib/cms';
 
+export const revalidate = 60;
+
 interface CategoryPageProps {
   params: Promise<{ slug: string }>;
   searchParams: Promise<{

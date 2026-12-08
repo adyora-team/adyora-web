@@ -9,8 +9,8 @@ export default async function CartPage() {
     <StorefrontShell>
       <CartPageClient
         currencySymbol={settings.currency_symbol || '₹'}
-        freeShippingThreshold={Number(settings.free_shipping_threshold || 1999)}
-        shippingFlatRate={Number(settings.shipping_flat_rate || 0)}
+        freeShippingThreshold={Number(settings.free_shipping_threshold ?? 1999)}
+        shippingFlatRate={Number(settings.shipping_flat_rate ?? 0)}
       />
     </StorefrontShell>
   );

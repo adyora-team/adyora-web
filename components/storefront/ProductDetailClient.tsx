@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Heart,
   Share2,
@@ -16,15 +16,26 @@ import {
   ChevronDown,
   ChevronUp,
   X,
+  MessageCircle,
 } from 'lucide-react';
 import type { Product } from '@/types/database';
 import { getOptimizedCloudinaryUrl } from '@/lib/cloudinary';
 import { extractPdpConfig } from '@/lib/pdp-config';
+import {
+  getCleanColours,
+  getCleanSizes,
+  getSortedProductImages,
+  getVariantStock,
+  resolveImageIndexForColor,
+  slugifyColor,
+} from '@/lib/product-variants';
 import { useStore } from './StoreContext';
 
 interface ProductDetailClientProps {
   product: Product;
   currencySymbol?: string;
+  initialColor?: string;
+  whatsappNumber?: string;
 }
 
 /**
@@ -116,8 +127,11 @@ function parseProductDescription(raw: string | undefined) {
 export function ProductDetailClient({
   product,
   currencySymbol = '₹',
+  initialColor,
+  whatsappNumber = '9037671877',
 }: ProductDetailClientProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { addToCart, toggleWishlist, isWishlisted } = useStore();
   const wishlisted = isWishlisted(product.id);
 
@@ -126,29 +140,74 @@ export function ProductDetailClient({
   const { storyParagraphs, bulletPoints, specPills } =
     parseProductDescription(cleanDescription);
 
-  const images = (product.product_images || []).sort(
-    (a, b) => a.display_order - b.display_order
-  );
-  const [selectedImageIdx, setSelectedImageIdx] = useState(0);
+  const images = getSortedProductImages(product);
+  const availableSizes = getCleanSizes(product);
+  const availableColours = getCleanColours(product);
 
-  const availableSizes =
-    Array.isArray(product.sizes) && product.sizes.length > 0
-      ? product.sizes.filter((s) => s && !/^[*•\-—\s]+$/.test(s.trim()))
-      : ['S', 'M', 'L', 'XL'];
+  // Resolve initial colour from route param (`/products/[slug]/[color]`) or `?color=` query
+  const queryColorParam = searchParams.get('color') || initialColor || '';
+  const querySizeParam = searchParams.get('size') || '';
 
-  // Filter out any stray '*' or punctuation-only colour artifacts
-  const availableColours = Array.isArray(product.colours)
-    ? product.colours.filter(
-        (c) => c?.name && !/^[*•\-—\s]+$/.test(c.name.trim())
-      )
-    : [];
+  const matchedInitialColour =
+    availableColours.find(
+      (c) =>
+        c.name.toLowerCase() === queryColorParam.toLowerCase() ||
+        slugifyColor(c.name) === slugifyColor(queryColorParam)
+    )?.name ||
+    availableColours[0]?.name ||
+    '';
 
-  const [selectedSize, setSelectedSize] = useState<string>(
-    availableSizes[0] || 'S'
+  const matchedInitialSize =
+    availableSizes.find(
+      (s) => s.toLowerCase() === querySizeParam.toLowerCase()
+    ) ||
+    availableSizes.find((s) => getVariantStock(product, s, matchedInitialColour) > 0) ||
+    availableSizes[0] ||
+    'S';
+
+  const [selectedColour, setSelectedColour] = useState<string>(matchedInitialColour);
+  const [selectedSize, setSelectedSize] = useState<string>(matchedInitialSize);
+  const [selectedImageIdx, setSelectedImageIdx] = useState<number>(() =>
+    resolveImageIndexForColor(product, matchedInitialColour)
   );
-  const [selectedColour, setSelectedColour] = useState<string>(
-    availableColours[0]?.name || ''
-  );
+
+  // Sync deep-link query params (?size=&color=) on client navigation without breaking ISR
+  useEffect(() => {
+    if (queryColorParam) {
+      const col = availableColours.find(
+        (c) =>
+          c.name.toLowerCase() === queryColorParam.toLowerCase() ||
+          slugifyColor(c.name) === slugifyColor(queryColorParam)
+      );
+      if (col) {
+        setSelectedColour(col.name);
+        setSelectedImageIdx(resolveImageIndexForColor(product, col.name));
+      }
+    }
+    if (querySizeParam) {
+      const sz = availableSizes.find(
+        (s) => s.toLowerCase() === querySizeParam.toLowerCase()
+      );
+      if (sz) setSelectedSize(sz);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryColorParam, querySizeParam]);
+
+  // When switching colour manually: jump to that colour's image AND auto-select an in-stock size if previous size is OOS
+  const handleSelectColour = (nextColour: string) => {
+    setSelectedColour(nextColour);
+    setSelectedImageIdx(resolveImageIndexForColor(product, nextColour));
+
+    const stockInCurrentSize = getVariantStock(product, selectedSize, nextColour);
+    if (stockInCurrentSize <= 0) {
+      const firstInStockSize = availableSizes.find(
+        (sz) => getVariantStock(product, sz, nextColour) > 0
+      );
+      if (firstInStockSize) {
+        setSelectedSize(firstInStockSize);
+      }
+    }
+  };
   const [quantity, setQuantity] = useState<number>(1);
   const [showSizeGuide, setShowSizeGuide] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
@@ -218,12 +277,22 @@ export function ProductDetailClient({
   };
 
   const handleShare = async () => {
-    const shareUrl =
-      typeof window !== 'undefined' ? window.location.href : '';
+    const origin =
+      typeof window !== 'undefined'
+        ? window.location.origin
+        : 'https://adyoraclothing.in';
+    // Use color-specific product share URL so WhatsApp/Instagram previews always show exact selected color's photo & title
+    const shareUrl = selectedColour
+      ? `${origin}/products/${product.slug}/${encodeURIComponent(slugifyColor(selectedColour))}`
+      : `${origin}/products/${product.slug}`;
+    const shareTitle = selectedColour
+      ? `${displayTitle} — ${selectedColour}`
+      : displayTitle;
+
     if (typeof navigator !== 'undefined' && navigator.share) {
       try {
         await navigator.share({
-          title: displayTitle,
+          title: shareTitle,
           url: shareUrl,
         });
         return;
@@ -281,7 +350,15 @@ export function ProductDetailClient({
                   </div>
                 )}
 
-                {pdpConfig.showNewBadge && product.is_new_arrival && (
+                {effectiveStock <= 0 && (
+                  <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-white/55 backdrop-blur-[2px]">
+                    <span className="rounded-full bg-[#080808] px-4 py-1.5 text-[11px] font-black uppercase tracking-[0.18em] text-white shadow-md">
+                      OUT OF STOCK
+                    </span>
+                  </div>
+                )}
+
+                {pdpConfig.showNewBadge && product.is_new_arrival && effectiveStock > 0 && (
                   <span className="absolute left-3.5 top-3.5 rounded-full bg-[#15803D] px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-white shadow-sm">
                     NEW
                   </span>
@@ -316,16 +393,20 @@ export function ProductDetailClient({
 
             {/* Desktop Editorial Scroll Gallery */}
             <div className="hidden sm:flex sm:flex-col gap-3.5">
-              {/* Primary Hero Image Card */}
+              {/* Primary Hero Image Card — syncs dynamically with active colour image */}
               <div className="relative aspect-[4/4.6] max-h-[660px] w-full overflow-hidden rounded-2xl bg-[#F4F4F2]">
-                {images[0]?.image_url ? (
+                {activeImage?.image_url ? (
                   <img
-                    src={getOptimizedCloudinaryUrl(images[0].image_url, {
+                    src={getOptimizedCloudinaryUrl(activeImage.image_url, {
                       width: 1200,
                     })}
-                    alt={images[0].alt_text || displayTitle}
+                    alt={activeImage.alt_text || displayTitle}
                     decoding="async"
-                    className="h-full w-full object-cover object-top transition-transform duration-700 ease-out hover:scale-[1.03]"
+                    className={`h-full w-full object-cover object-top transition-transform duration-700 ease-out ${
+                      effectiveStock <= 0
+                        ? 'grayscale-[30%] opacity-85'
+                        : 'hover:scale-[1.03]'
+                    }`}
                   />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center text-sm font-medium text-neutral-400">
@@ -333,8 +414,16 @@ export function ProductDetailClient({
                   </div>
                 )}
 
+                {effectiveStock <= 0 && (
+                  <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-white/55 backdrop-blur-[2px]">
+                    <span className="rounded-full bg-[#080808] px-5 py-2 text-xs font-black uppercase tracking-[0.2em] text-white shadow-md">
+                      OUT OF STOCK
+                    </span>
+                  </div>
+                )}
+
                 {/* Green "NEW" Pill Badge (if enabled for product) */}
-                {pdpConfig.showNewBadge && product.is_new_arrival && (
+                {pdpConfig.showNewBadge && product.is_new_arrival && effectiveStock > 0 && (
                   <span className="absolute left-4 top-4 rounded-full bg-[#15803D] px-3.5 py-1 text-[10px] font-bold uppercase tracking-wider text-white shadow-sm">
                     NEW
                   </span>
@@ -469,6 +558,8 @@ export function ProductDetailClient({
                 <div className="flex flex-wrap items-center gap-2">
                   {availableSizes.map((size) => {
                     const isSelected = selectedSize === size;
+                    const sizeStock = getVariantStock(product, size, selectedColour);
+                    const isSizeOos = sizeStock <= 0;
                     return (
                       <button
                         key={size}
@@ -477,6 +568,8 @@ export function ProductDetailClient({
                         className={`h-[38px] min-w-[42px] px-3 rounded-lg border text-xs font-medium transition flex items-center justify-center ${
                           isSelected
                             ? 'border-[#111111] bg-[#111111] text-white font-semibold shadow-sm'
+                            : isSizeOos
+                            ? 'border-neutral-200 bg-neutral-100 text-neutral-400 line-through'
                             : 'border-[#E5E7EB] bg-white text-[#111111] hover:border-neutral-400'
                         }`}
                       >
@@ -528,7 +621,7 @@ export function ProductDetailClient({
                       <button
                         key={idx}
                         type="button"
-                        onClick={() => setSelectedColour(col.name)}
+                        onClick={() => handleSelectColour(col.name)}
                         className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
                           isSelected
                             ? 'border-[#111111] bg-[#111111] text-white shadow-sm'
@@ -575,6 +668,23 @@ export function ProductDetailClient({
                   BUY NOW
                 </button>
               </div>
+
+              {/* Quiet, non-distracting WhatsApp sizing/help text link (keeps Add to Cart & Buy Now primary) */}
+              {whatsappNumber && (
+                <div className="mt-2.5 text-center">
+                  <a
+                    href={`https://wa.me/91${whatsappNumber.replace(/[^0-9]/g, '').slice(-10)}?text=${encodeURIComponent(
+                      `Hi ADYORA, I need sizing help for ${displayTitle}${selectedColour ? ` (${selectedColour})` : ''}.`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-[11px] font-medium text-neutral-500 hover:text-[#111111] transition-colors"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    <span>Need sizing help? Chat on WhatsApp</span>
+                  </a>
+                </div>
+              )}
             </div>
 
             {/* 6. Promo Banner Card (Only shown when enabled for this product in Admin) */}

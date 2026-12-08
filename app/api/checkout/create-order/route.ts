@@ -10,6 +10,7 @@ interface CheckoutCartItemInput {
   variantId?: string | null;
   size?: string;
   colour?: string;
+  imageUrl?: string;
   quantity: number;
 }
 
@@ -99,7 +100,7 @@ export async function POST(req: NextRequest) {
     const { data: dbProducts, error: prodErr } = await supabaseAdmin
       .from('products')
       .select(
-        'id, name, sku, selling_price, stock_quantity, is_published, product_images(image_url, display_order), product_variants(id, sku, size, colour_name, selling_price_override, stock_quantity, is_active)'
+        'id, name, sku, selling_price, stock_quantity, is_published, product_images(image_url, display_order, variant_id, alt_text), product_variants(id, sku, size, colour_name, selling_price_override, stock_quantity, is_active)'
       )
       .in('id', productIds);
 
@@ -169,6 +170,30 @@ export async function POST(req: NextRequest) {
           )
         : [];
 
+      const itemColourLower = (item.colour || variant?.colour_name || '')
+        .trim()
+        .toLowerCase();
+
+      // Strictly resolve color-matched image URL from this product's verified images
+      const variantLinkedImage = variant?.id
+        ? sortedImages.find((img) => img.variant_id === variant.id)
+        : undefined;
+      const clientMatchedImage = item.imageUrl
+        ? sortedImages.find((img) => img.image_url === item.imageUrl)
+        : undefined;
+      const altMatchedImage = itemColourLower
+        ? sortedImages.find((img) =>
+            (img.alt_text || '').toLowerCase().includes(itemColourLower)
+          )
+        : undefined;
+
+      const resolvedImageUrl =
+        variantLinkedImage?.image_url ||
+        clientMatchedImage?.image_url ||
+        altMatchedImage?.image_url ||
+        sortedImages[0]?.image_url ||
+        '';
+
       verifiedOrderItems.push({
         product_id: product.id,
         variant_id: variant?.id || null,
@@ -176,7 +201,7 @@ export async function POST(req: NextRequest) {
         sku: variant?.sku || product.sku,
         size: item.size || variant?.size || '',
         colour: item.colour || variant?.colour_name || '',
-        image_url: sortedImages[0]?.image_url || '',
+        image_url: resolvedImageUrl,
         unit_price: unitPrice,
         quantity: qty,
         line_total: lineTotal,
@@ -238,10 +263,11 @@ export async function POST(req: NextRequest) {
       Math.round(
         ((taxableBase * Number(settings.tax_percentage || 0)) / 100) * 100
       ) / 100;
+    const freeThreshold = Number(settings.free_shipping_threshold ?? 1999);
     const shippingAmount =
-      taxableBase >= Number(settings.free_shipping_threshold || 1999)
+      freeThreshold <= 0 || taxableBase >= freeThreshold
         ? 0
-        : Number(settings.shipping_flat_rate || 0);
+        : Number(settings.shipping_flat_rate ?? 0);
     const totalAmount =
       Math.round((taxableBase + taxAmount + shippingAmount) * 100) / 100;
 

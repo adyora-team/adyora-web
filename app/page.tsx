@@ -14,6 +14,8 @@ import {
 } from '@/lib/cms';
 import { getOptimizedCloudinaryUrl } from '@/lib/cloudinary';
 
+export const revalidate = 120;
+
 const FALLBACK_CATEGORY_SLUGS = [
   { id: 'c1', name: 'Shirts', slug: 'shirts', display_order: 1 },
   { id: 'c2', name: 'Tees', slug: 'tees', display_order: 2 },

@@ -3,6 +3,8 @@
 import React from 'react';
 import type { Order, WebsiteSettings } from '@/types/database';
 import { OFFICIAL_ADYORA_LOGO_URL } from '@/lib/cloudinary';
+import { encodeCode128B } from '@/lib/code128';
+import { formatDateIst } from '@/lib/date-ist';
 
 interface ShippingLabelProps {
   order: Order;
@@ -11,44 +13,21 @@ interface ShippingLabelProps {
 }
 
 /**
- * Generates pseudo-random deterministic bar patterns for barcode rendering from string.
+ * Strips delivery date/ETA brackets like "(3-5 days)" or "(Est. 12 Nov)" from courier badges.
  */
-function generateBarcodeBars(text: string) {
-  let hash = 0;
-  for (let i = 0; i < text.length; i++) {
-    hash = (hash << 5) - hash + text.charCodeAt(i);
-    hash |= 0;
-  }
-
-  const bars: { width: number; isBlack: boolean }[] = [];
-  // Standard start guard
-  bars.push({ width: 3, isBlack: true });
-  bars.push({ width: 2, isBlack: false });
-  bars.push({ width: 3, isBlack: true });
-  bars.push({ width: 2, isBlack: false });
-
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    const pattern = [
-      (code % 3) + 1,
-      ((code >> 2) % 3) + 1,
-      ((code >> 4) % 3) + 1,
-      ((code >> 1) % 3) + 1,
-    ];
-    pattern.forEach((w, idx) => {
-      bars.push({ width: w, isBlack: idx % 2 === 0 });
-    });
-  }
-
-  // Stop guard
-  bars.push({ width: 3, isBlack: true });
-  bars.push({ width: 2, isBlack: false });
-  bars.push({ width: 4, isBlack: true });
-
-  return bars;
+function cleanCourierBadge(rawCourier?: string | null): string {
+  const cleaned = (rawCourier || 'EXPRESS PARCEL')
+    .replace(/\s*\([^)]*\)/g, '')
+    .replace(/\s*\[[^\]]*\]/g, '')
+    .trim();
+  return (cleaned || 'EXPRESS PARCEL').toUpperCase();
 }
 
-export function ShippingLabel({ order, settings, mode = 'thermal' }: ShippingLabelProps) {
+export function ShippingLabel({
+  order,
+  settings,
+  mode = 'thermal',
+}: ShippingLabelProps) {
   const recipient = order.shipping_address || {
     full_name: order.customer_name,
     phone: order.customer_phone,
@@ -60,7 +39,9 @@ export function ShippingLabel({ order, settings, mode = 'thermal' }: ShippingLab
     country: 'India',
   };
 
-  const rawPincode = (recipient.postal_code || '').replace(/[^0-9]/g, '').slice(0, 6);
+  const rawPincode = (recipient.postal_code || '')
+    .replace(/[^0-9]/g, '')
+    .slice(0, 6);
   const pincodeDigits = [0, 1, 2, 3, 4, 5].map((i) => rawPincode[i] || ' ');
 
   const storeAddress =
@@ -69,15 +50,15 @@ export function ShippingLabel({ order, settings, mode = 'thermal' }: ShippingLab
   const contactPhone = settings?.contact_phone || '9037671877, 9846416522';
   const contactEmail = settings?.contact_email || 'adyoraclothing.in@gmail.com';
 
-  const courierTag = (order.courier_name || 'EXPRESS PARCEL').toUpperCase();
-  const orderDate = new Date(order.created_at).toLocaleDateString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
+  const courierTag = cleanCourierBadge(order.courier_name);
+  const orderDate = formatDateIst(order.created_at);
 
-  const barcodeBars = generateBarcodeBars(order.order_number);
-  const totalBarWidth = barcodeBars.reduce((acc, b) => acc + b.width, 0);
+  // Real scanner-grade ISO CODE128-B barcode (203 DPI: integer module width 2, quiet zone 14 modules, tall height 54px)
+  const barcodeValue = (order.tracking_number || order.order_number || '').trim();
+  const barcode = encodeCode128B(barcodeValue, {
+    moduleWidth: 2,
+    quietZoneModules: 14,
+  });
 
   const isThermal = mode === 'thermal';
 
@@ -85,8 +66,8 @@ export function ShippingLabel({ order, settings, mode = 'thermal' }: ShippingLab
     <div
       className={`shipping-label-card mx-auto bg-white text-black font-sans leading-tight border-2 border-black print:border-2 print:border-black ${
         isThermal
-          ? 'w-[360px] max-w-full p-3.5 text-[11px]'
-          : 'w-full max-w-[460px] p-5 text-[12px] shadow-sm'
+          ? 'w-[368px] max-w-full p-3 text-[11px]'
+          : 'w-full max-w-[480px] p-5 text-[12px] shadow-sm'
       }`}
       style={{
         boxSizing: 'border-box',
@@ -96,9 +77,9 @@ export function ShippingLabel({ order, settings, mode = 'thermal' }: ShippingLab
         printColorAdjust: 'exact',
       }}
     >
-      {/* 1. Header Row: Official Brand Logo & Courier / Order Badge */}
+      {/* 1. Header Row: Official Brand Logo & Courier / Order Badge (no pagination clutter) */}
       <div className="flex items-start justify-between border-b-2 border-black pb-2">
-        <div className="flex flex-col max-w-[210px]">
+        <div className="flex flex-col max-w-[205px]">
           <div className="flex items-center">
             <img
               src={OFFICIAL_ADYORA_LOGO_URL}
@@ -108,7 +89,8 @@ export function ShippingLabel({ order, settings, mode = 'thermal' }: ShippingLab
                 const target = e.target as HTMLElement;
                 target.style.display = 'none';
                 if (target.nextElementSibling) {
-                  (target.nextElementSibling as HTMLElement).style.display = 'inline-block';
+                  (target.nextElementSibling as HTMLElement).style.display =
+                    'inline-block';
                 }
               }}
             />
@@ -158,12 +140,10 @@ export function ShippingLabel({ order, settings, mode = 'thermal' }: ShippingLab
           DELIVER TO (RECIPIENT):
         </div>
 
-        {/* Customer Full Name */}
         <div className="text-sm font-black uppercase tracking-tight text-black">
           {recipient.full_name || order.customer_name || 'Valued Customer'}
         </div>
 
-        {/* Street Address */}
         <div className="mt-1 text-[11px] leading-snug font-medium text-neutral-900">
           <p>{recipient.address_line1 || 'Address provided at checkout'}</p>
           {recipient.address_line2 && <p>{recipient.address_line2}</p>}
@@ -175,17 +155,17 @@ export function ShippingLabel({ order, settings, mode = 'thermal' }: ShippingLab
           </p>
         </div>
 
-        {/* PINCODE & PHONE Row — Unified 12-column grid to completely prevent overflow */}
+        {/* Bordered PINCODE & PHONE Unified Grid (zero overflow) */}
         <div className="mt-2 grid grid-cols-12 border-2 border-black bg-white overflow-hidden">
           <div className="col-span-7 flex items-center gap-1.5 border-r-2 border-black px-2 py-1">
             <span className="text-[9px] font-black uppercase tracking-wider text-black flex-shrink-0">
-              PIN:
+              PINCODE:
             </span>
             <div className="flex items-center gap-0.5">
               {pincodeDigits.map((digit, idx) => (
                 <span
                   key={idx}
-                  className="inline-block w-4 h-5 border border-black text-center text-xs font-black leading-5 bg-neutral-50"
+                  className="inline-block w-3.5 h-5 border border-black text-center text-[11px] font-black leading-5 bg-white"
                 >
                   {digit}
                 </span>
@@ -197,50 +177,49 @@ export function ShippingLabel({ order, settings, mode = 'thermal' }: ShippingLab
             <span className="text-[9px] font-bold text-neutral-600 mr-1 flex-shrink-0">
               Ph:
             </span>
-            <span className="text-xs font-black tracking-tight truncate">
+            <span className="text-[11px] font-black tracking-tight truncate">
               {recipient.phone || order.customer_phone || '-'}
             </span>
           </div>
         </div>
       </div>
 
-      {/* 4. PACKED ITEMS (VERIFY CONTENTS) - STRICTLY NO PRICES */}
+      {/* 4. PACKED ITEMS (Clean text only — no dark garment photos, strictly no prices) */}
       <div className="py-2 border-b-2 border-black">
         <div className="flex items-center justify-between text-[9px] font-black uppercase tracking-wider pb-1 text-neutral-700">
           <span>PACKED ITEMS (VERIFY CONTENTS):</span>
           <span className="text-[8px] bg-neutral-100 border border-neutral-300 px-1 text-neutral-600 font-bold">
-            BOX CONTENTS &bull; PRICES HIDDEN
+            PRICES HIDDEN
           </span>
         </div>
 
-        <table className="w-full text-left text-[10px] mt-1 border border-black/20">
+        <table className="w-full text-left text-[10px] mt-1 border border-black/30">
           <thead>
-            <tr className="bg-neutral-100 border-b border-black/20 text-[9px] font-black uppercase tracking-wider text-black">
-              <th className="py-1 px-1.5 w-8 text-center">QTY</th>
-              <th className="py-1 px-1.5">ITEM &amp; SKU</th>
-              <th className="py-1 px-1.5 text-center w-14">SIZE</th>
-              <th className="py-1 px-1.5 text-center w-16">COLOUR</th>
+            <tr className="bg-neutral-100 border-b border-black/30 text-[9px] font-black uppercase tracking-wider text-black">
+              <th className="py-1 px-1.5">ITEM &amp; CODE</th>
+              <th className="py-1 px-1 text-center w-12">SIZE</th>
+              <th className="py-1 px-1 text-center w-16">COLOR</th>
+              <th className="py-1 px-1 text-center w-9">QTY</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-black/10">
-            {(!order.order_items || order.order_items.length === 0) ? (
+          <tbody className="divide-y divide-black/15">
+            {!order.order_items || order.order_items.length === 0 ? (
               <tr className="leading-snug">
-                <td className="py-1 px-1.5 text-center font-black text-xs">1x</td>
                 <td className="py-1 px-1.5 font-bold">
-                  <div>ADYORA Contemporary Streetwear Item</div>
+                  <div>ADYORA Apparel Item</div>
                   <div className="text-[8px] font-normal text-neutral-500 uppercase">
-                    Order Ref #{order.order_number}
+                    REF #{order.order_number}
                   </div>
                 </td>
-                <td className="py-1 px-1.5 text-center font-bold uppercase">Std</td>
-                <td className="py-1 px-1.5 text-center text-[9px] font-semibold uppercase">Official</td>
+                <td className="py-1 px-1 text-center font-bold uppercase">-</td>
+                <td className="py-1 px-1 text-center text-[9px] font-semibold uppercase">
+                  -
+                </td>
+                <td className="py-1 px-1 text-center font-black text-xs">1</td>
               </tr>
             ) : (
               order.order_items.map((item, idx) => (
                 <tr key={item.id || idx} className="leading-snug">
-                  <td className="py-1 px-1.5 text-center font-black text-xs">
-                    {item.quantity}x
-                  </td>
                   <td className="py-1 px-1.5 font-bold">
                     <div>{item.product_name}</div>
                     {item.sku && (
@@ -249,11 +228,14 @@ export function ShippingLabel({ order, settings, mode = 'thermal' }: ShippingLab
                       </div>
                     )}
                   </td>
-                  <td className="py-1 px-1.5 text-center font-bold uppercase">
+                  <td className="py-1 px-1 text-center font-black uppercase">
                     {item.size || '-'}
                   </td>
-                  <td className="py-1 px-1.5 text-center text-[9px] font-semibold uppercase">
+                  <td className="py-1 px-1 text-center text-[9px] font-bold uppercase">
                     {item.colour || '-'}
+                  </td>
+                  <td className="py-1 px-1 text-center font-black text-xs">
+                    {item.quantity}
                   </td>
                 </tr>
               ))
@@ -262,43 +244,45 @@ export function ShippingLabel({ order, settings, mode = 'thermal' }: ShippingLab
         </table>
       </div>
 
-      {/* 5. Barcode & Order Verification Footer */}
-      <div className="pt-2 flex flex-col items-center justify-center text-center">
-        {/* Deterministic SVG Barcode */}
-        <div className="w-full flex justify-center py-0.5">
+      {/* 5. Scanner-Grade Thermal CODE128-B Barcode (203 DPI crispEdges, solid #FFFFFF bg, no CSS squashing) */}
+      <div className="pt-2.5 flex flex-col items-center justify-center text-center bg-white">
+        <div className="w-full flex justify-center bg-white overflow-hidden py-0.5">
           <svg
-            className="h-8 w-auto max-w-[260px]"
-            viewBox={`0 0 ${totalBarWidth} 32`}
-            preserveAspectRatio="none"
+            xmlns="http://www.w3.org/2000/svg"
+            width={barcode.totalWidth}
+            height={54}
+            viewBox={`0 0 ${barcode.totalWidth} 54`}
+            shapeRendering="crispEdges"
+            style={{
+              display: 'block',
+              maxWidth: '100%',
+              height: '54px',
+              backgroundColor: '#FFFFFF',
+            }}
+            role="img"
+            aria-label={`CODE128 barcode ${barcode.encodedText}`}
           >
-            {(() => {
-              let currentX = 0;
-              return barcodeBars.map((bar, idx) => {
-                const x = currentX;
-                currentX += bar.width;
-                if (!bar.isBlack) return null;
-                return (
-                  <rect
-                    key={idx}
-                    x={x}
-                    y={0}
-                    width={bar.width}
-                    height={32}
-                    fill="#000000"
-                  />
-                );
-              });
-            })()}
+            <rect x={0} y={0} width={barcode.totalWidth} height={54} fill="#FFFFFF" />
+            {barcode.bars.map((bar, idx) => (
+              <rect
+                key={idx}
+                x={bar.x}
+                y={0}
+                width={bar.width}
+                height={54}
+                fill="#000000"
+              />
+            ))}
           </svg>
         </div>
-        <div className="text-[10px] font-mono font-bold tracking-widest mt-0.5 uppercase">
-          *{order.order_number}*
+        <div className="text-[11px] font-mono font-black tracking-[0.14em] mt-1 uppercase text-black">
+          {barcode.encodedText}
         </div>
 
         {/* Security / Dispatch Seal */}
-        <div className="mt-1 flex items-center justify-between w-full text-[8px] text-neutral-500 uppercase tracking-wider pt-1 border-t border-dashed border-neutral-300">
+        <div className="mt-1.5 flex items-center justify-between w-full text-[8px] font-bold text-neutral-600 uppercase tracking-wider pt-1 border-t border-dashed border-neutral-400">
           <span>DO NOT ACCEPT IF SEAL BROKEN</span>
-          <span>DISPATCH VERIFIED</span>
+          <span>PREPAID &bull; DISPATCH VERIFIED</span>
         </div>
       </div>
     </div>

@@ -122,16 +122,78 @@ export function CheckoutClient({ settings }: { settings: WebsiteSettings }) {
     loadUser();
   }, []);
 
+  const PENDING_ORDER_STORAGE_KEY = 'adyora_pending_checkout_order';
+
+  const checkPendingOrderRecovery = async (
+    orderId: string,
+    markFailedIfUnpaid = false
+  ): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/checkout/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId, markFailedIfUnpaid }),
+      });
+      const data = await res.json();
+      if (res.ok && data.paid) {
+        try {
+          sessionStorage.removeItem(PENDING_ORDER_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+        clearCart();
+        setPendingRetryOrderId(null);
+        setErrorMessage('');
+        setCompletedOrder({
+          orderId: data.orderId || orderId,
+          orderNumber: data.orderNumber || '',
+        });
+        setProcessing(false);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
+  // Layer 2 UPI Dropout Recovery: check pending payment automatically on return/focus from GPay/PhonePe
+  useEffect(() => {
+    let activeOrderId = pendingRetryOrderId;
+    if (!activeOrderId) {
+      try {
+        activeOrderId = sessionStorage.getItem(PENDING_ORDER_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+    }
+    if (!activeOrderId || completedOrder) return;
+
+    const handleReturnCheck = () => {
+      if (document.visibilityState === 'visible' && activeOrderId) {
+        checkPendingOrderRecovery(activeOrderId, false);
+      }
+    };
+
+    window.addEventListener('focus', handleReturnCheck);
+    document.addEventListener('visibilitychange', handleReturnCheck);
+    return () => {
+      window.removeEventListener('focus', handleReturnCheck);
+      document.removeEventListener('visibilitychange', handleReturnCheck);
+    };
+  }, [pendingRetryOrderId, completedOrder]);
+
   const discountAmount = appliedCoupon?.discountAmount || 0;
   const taxableBase = Math.max(0, cartSubtotal - discountAmount);
   const taxAmount =
     Math.round(
       ((taxableBase * Number(settings.tax_percentage || 0)) / 100) * 100
     ) / 100;
+  const freeShippingLimit = Number(settings.free_shipping_threshold ?? 1999);
   const shippingAmount =
-    taxableBase >= Number(settings.free_shipping_threshold || 1999)
+    freeShippingLimit <= 0 || taxableBase >= freeShippingLimit
       ? 0
-      : Number(settings.shipping_flat_rate || 0);
+      : Number(settings.shipping_flat_rate ?? 0);
   const grandTotal =
     Math.round((taxableBase + taxAmount + shippingAmount) * 100) / 100;
 
@@ -181,6 +243,7 @@ export function CheckoutClient({ settings }: { settings: WebsiteSettings }) {
             variantId: item.variantId,
             size: item.size,
             colour: item.colour,
+            imageUrl: item.imageUrl,
             quantity: item.quantity,
           })),
           shippingAddress: form,
@@ -192,6 +255,13 @@ export function CheckoutClient({ settings }: { settings: WebsiteSettings }) {
       if (!res.ok) {
         throw new Error(orderData.error || 'Could not initialize payment order.');
       }
+
+      try {
+        sessionStorage.setItem(PENDING_ORDER_STORAGE_KEY, orderData.orderId);
+      } catch {
+        // ignore
+      }
+      setPendingRetryOrderId(orderData.orderId);
 
       if (!window.Razorpay) {
         const loaded = await loadRazorpayScript();
@@ -241,37 +311,54 @@ export function CheckoutClient({ settings }: { settings: WebsiteSettings }) {
               return;
             }
 
+            try {
+              sessionStorage.removeItem(PENDING_ORDER_STORAGE_KEY);
+            } catch {
+              // ignore
+            }
             clearCart();
+            setPendingRetryOrderId(null);
             setCompletedOrder({
               orderId: orderData.orderId,
               orderNumber: orderData.orderNumber,
             });
             setProcessing(false);
           } catch {
-            setPendingRetryOrderId(orderData.orderId);
-            setErrorMessage(
-              'Network interruption during payment verification. Your order was saved — please retry or check My Account.'
-            );
-            setProcessing(false);
+            // Network drop after UPI/card capture: try Layer 2 direct status recovery first
+            const recovered = await checkPendingOrderRecovery(orderData.orderId, false);
+            if (!recovered) {
+              setPendingRetryOrderId(orderData.orderId);
+              setErrorMessage(
+                'Network interruption during payment verification. Your order was saved — please retry or check My Account.'
+              );
+              setProcessing(false);
+            }
           }
         },
         modal: {
-          ondismiss: () => {
-            setPendingRetryOrderId(orderData.orderId);
-            setErrorMessage(
-              `Payment window closed for Order #${orderData.orderNumber}. Click "Retry Payment" below to complete your order.`
-            );
-            setProcessing(false);
+          ondismiss: async () => {
+            // Layer 2 UPI Dropout Recovery: check if payment actually succeeded before showing unpaid notice
+            const recovered = await checkPendingOrderRecovery(orderData.orderId, false);
+            if (!recovered) {
+              setPendingRetryOrderId(orderData.orderId);
+              setErrorMessage(
+                `Payment was not completed for Order #${orderData.orderNumber} (Status: Payment Pending). Click "Retry Payment" below to complete your order.`
+              );
+              setProcessing(false);
+            }
           },
         },
       });
 
-      rzp.on('payment.failed', () => {
-        setPendingRetryOrderId(orderData.orderId);
-        setErrorMessage(
-          'Payment failed or was declined by your bank. You can retry payment below.'
-        );
-        setProcessing(false);
+      rzp.on('payment.failed', async () => {
+        const recovered = await checkPendingOrderRecovery(orderData.orderId, true);
+        if (!recovered) {
+          setPendingRetryOrderId(orderData.orderId);
+          setErrorMessage(
+            `Payment Failed for Order #${orderData.orderNumber}. Your order is NOT confirmed — you can retry payment safely below.`
+          );
+          setProcessing(false);
+        }
       });
 
       rzp.open();

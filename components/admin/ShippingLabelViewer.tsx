@@ -16,8 +16,15 @@ export function ShippingLabelViewer({ orders, settings }: ShippingLabelViewerPro
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [localOrders, setLocalOrders] = useState<Order[]>(orders);
 
-  // Check if any order is unconfirmed
-  const hasPendingOrder = localOrders.some((o) => o.order_status === 'Pending');
+  // Strictly block printing for unpaid, pending, cancelled, or refunded orders
+  const isLabelBlocked = (o: Order) =>
+    o.payment_status !== 'Paid' ||
+    o.order_status === 'Pending' ||
+    o.order_status === 'Cancelled' ||
+    o.order_status === 'Refunded';
+
+  const blockedOrders = localOrders.filter(isLabelBlocked);
+  const hasBlockedOrder = blockedOrders.length > 0;
 
   const handleConfirmOrder = async (orderId: string) => {
     setConfirmingId(orderId);
@@ -28,12 +35,17 @@ export function ShippingLabelViewer({ orders, settings }: ShippingLabelViewerPro
         body: JSON.stringify({
           orderId,
           order_status: 'Confirmed',
+          payment_status: 'Paid',
         }),
       });
       const data = await res.json();
       if (res.ok) {
         setLocalOrders((prev) =>
-          prev.map((o) => (o.id === orderId ? { ...o, order_status: 'Confirmed' } : o))
+          prev.map((o) =>
+            o.id === orderId
+              ? { ...o, order_status: 'Confirmed', payment_status: 'Paid' }
+              : o
+          )
         );
       } else {
         alert(data.error || 'Failed to confirm order');
@@ -122,46 +134,49 @@ export function ShippingLabelViewer({ orders, settings }: ShippingLabelViewerPro
             <button
               type="button"
               onClick={handlePrint}
-              disabled={hasPendingOrder}
+              disabled={hasBlockedOrder}
               className={`inline-flex items-center gap-2 px-5 py-2 text-xs font-black uppercase tracking-wider text-white shadow transition-colors ${
-                hasPendingOrder
+                hasBlockedOrder
                   ? 'cursor-not-allowed bg-neutral-400'
                   : 'bg-[#080808] hover:bg-[#0066FF]'
               }`}
             >
               <Printer className="h-4 w-4" />
-              {hasPendingOrder ? 'Order Must Be Confirmed' : 'Print Label'}
+              {hasBlockedOrder ? 'Paid & Confirmed Only' : 'Print Label'}
             </button>
           </div>
         </div>
 
-        {/* Warning if order is Pending */}
-        {hasPendingOrder && (
+        {/* Warning if any order is Unpaid, Pending, Cancelled, or Refunded */}
+        {hasBlockedOrder && (
           <div className="border-t border-amber-300 bg-amber-50 px-4 py-2.5 sm:px-6">
             <div className="mx-auto flex max-w-5xl flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900">
               <div className="flex items-center gap-2">
                 <AlertTriangle className="h-4 w-4 flex-shrink-0 text-amber-600" />
                 <span>
-                  <strong>Generation Blocked:</strong> Labels can only be printed for{' '}
-                  <strong>Confirmed, Processing, Shipped, or Delivered</strong> orders. Pending orders
-                  must be confirmed first.
+                  <strong>Label Generation Blocked:</strong> Labels can only be printed for{' '}
+                  <strong>Verified PAID &amp; Confirmed</strong> orders. Unpaid, pending, cancelled, or refunded orders cannot be dispatched.
                 </span>
               </div>
-              <div className="flex items-center gap-2">
-                {localOrders
-                  .filter((o) => o.order_status === 'Pending')
-                  .map((pendingOrd) => (
+              <div className="flex flex-wrap items-center gap-2">
+                {blockedOrders
+                  .filter(
+                    (o) =>
+                      o.order_status !== 'Cancelled' &&
+                      o.order_status !== 'Refunded'
+                  )
+                  .map((blockedOrd) => (
                     <button
-                      key={pendingOrd.id}
+                      key={blockedOrd.id}
                       type="button"
-                      disabled={confirmingId === pendingOrd.id}
-                      onClick={() => handleConfirmOrder(pendingOrd.id)}
+                      disabled={confirmingId === blockedOrd.id}
+                      onClick={() => handleConfirmOrder(blockedOrd.id)}
                       className="inline-flex items-center gap-1.5 bg-black px-3 py-1 text-[11px] font-bold uppercase text-white hover:bg-emerald-600"
                     >
                       <CheckCircle2 className="h-3 w-3" />
-                      {confirmingId === pendingOrd.id
-                        ? 'Confirming...'
-                        : `Confirm #${pendingOrd.order_number}`}
+                      {confirmingId === blockedOrd.id
+                        ? 'Updating...'
+                        : `Mark Paid & Confirm #${blockedOrd.order_number}`}
                     </button>
                   ))}
               </div>

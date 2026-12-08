@@ -1,37 +1,71 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import { Heart, ShoppingBag } from 'lucide-react';
 import type { Product } from '@/types/database';
 import { getOptimizedCloudinaryUrl } from '@/lib/cloudinary';
+import {
+  getAvailableColoursForSize,
+  getCleanColours,
+  getCleanSizes,
+  getEffectiveProductStock,
+  getSortedProductImages,
+  resolveImageIndexForColor,
+} from '@/lib/product-variants';
 import { useStore } from './StoreContext';
 
 interface ProductCardProps {
   product: Product;
   currencySymbol?: string;
+  selectedSize?: string;
 }
 
-export function ProductCard({ product, currencySymbol = '₹' }: ProductCardProps) {
+export function ProductCard({
+  product,
+  currencySymbol = '₹',
+  selectedSize,
+}: ProductCardProps) {
   const { addToCart, toggleWishlist, isWishlisted } = useStore();
   const wishlisted = isWishlisted(product.id);
 
-  const images = (product.product_images || []).sort(
-    (a, b) => a.display_order - b.display_order
-  );
-  const primaryImage = images[0];
-  const secondaryImage = images[1];
+  const images = getSortedProductImages(product);
+  const allColours = getCleanColours(product);
+  const visibleColours = selectedSize
+    ? getAvailableColoursForSize(product, selectedSize)
+    : allColours;
+
+  const effectiveStock = getEffectiveProductStock(product, selectedSize);
+  const isOutOfStock = effectiveStock <= 0;
+
+  // Variant-based image filtering on "Shop by Size":
+  // If primary cover color is OOS in selectedSize, default to the cover photo of a color that IS in stock in that size
+  const defaultColorName = (() => {
+    if (selectedSize && visibleColours.length > 0) {
+      const primaryColorName = allColours[0]?.name;
+      const primaryAvailable = visibleColours.some(
+        (c) => c.name.toLowerCase() === (primaryColorName || '').toLowerCase()
+      );
+      return primaryAvailable ? primaryColorName : visibleColours[0].name;
+    }
+    return allColours[0]?.name || '';
+  })();
+
+  const [hoveredColor, setHoveredColor] = useState<string | null>(null);
+  const activeColorName = hoveredColor || defaultColorName;
+
+  const activeImgIdx = activeColorName
+    ? resolveImageIndexForColor(product, activeColorName)
+    : 0;
+  const primaryImage = images[activeImgIdx] || images[0];
+  const secondaryImage =
+    images.find((_, idx) => idx !== activeImgIdx) || images[1];
 
   const primaryImageUrl = primaryImage?.image_url
-    ? getOptimizedCloudinaryUrl(primaryImage.image_url, {
-        width: 800,
-      })
+    ? getOptimizedCloudinaryUrl(primaryImage.image_url, { width: 800 })
     : '';
-
   const secondaryImageUrl = secondaryImage?.image_url
-    ? getOptimizedCloudinaryUrl(secondaryImage.image_url, {
-        width: 800,
-      })
+    ? getOptimizedCloudinaryUrl(secondaryImage.image_url, { width: 800 })
     : '';
 
   const hasDiscount =
@@ -46,24 +80,48 @@ export function ProductCard({ product, currencySymbol = '₹' }: ProductCardProp
       )
     : 0;
 
+  const buildProductHref = (colorOverride?: string) => {
+    const sp = new URLSearchParams();
+    if (selectedSize) sp.set('size', selectedSize);
+    const chosenColor = colorOverride || activeColorName;
+    if (chosenColor && (selectedSize || colorOverride)) {
+      sp.set('color', chosenColor);
+    }
+    const qs = sp.toString();
+    return qs ? `/products/${product.slug}?${qs}` : `/products/${product.slug}`;
+  };
+
   const handleQuickAdd = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (product.stock_quantity <= 0) return;
+    if (isOutOfStock) return;
+
+    const sizeToAdd = selectedSize || getCleanSizes(product)[0] || 'M';
+    const colorToAdd = activeColorName || '';
+    const matchingVariant = (product.product_variants || []).find(
+      (v) =>
+        v.is_active !== false &&
+        (!sizeToAdd || v.size.toLowerCase() === sizeToAdd.toLowerCase()) &&
+        (!colorToAdd || v.colour_name.toLowerCase() === colorToAdd.toLowerCase())
+    );
 
     addToCart({
       productId: product.id,
-      variantId: null,
+      variantId: matchingVariant?.id || null,
       name: product.name,
       slug: product.slug,
-      sku: product.sku,
-      price: Number(product.selling_price),
+      sku: matchingVariant?.sku || product.sku,
+      price:
+        matchingVariant?.selling_price_override !== null &&
+        matchingVariant?.selling_price_override !== undefined
+          ? Number(matchingVariant.selling_price_override)
+          : Number(product.selling_price),
       originalPrice: product.original_price ? Number(product.original_price) : null,
       imageUrl: primaryImage?.image_url || '',
-      size: product.sizes?.[0] || 'M',
-      colour: product.colours?.[0]?.name || '',
+      size: sizeToAdd,
+      colour: colorToAdd,
       quantity: 1,
-      maxStock: product.stock_quantity || 10,
+      maxStock: effectiveStock || 10,
     });
   };
 
@@ -72,29 +130,29 @@ export function ProductCard({ product, currencySymbol = '₹' }: ProductCardProp
       {/* Image Container */}
       <div className="relative aspect-[3/4] w-full overflow-hidden bg-[#EFEFEF]">
         <Link
-          href={`/products/${product.slug}`}
+          href={buildProductHref()}
           className="relative block h-full w-full overflow-hidden"
         >
           {primaryImageUrl ? (
             <>
-              {/* Primary Image */}
               <img
                 src={primaryImageUrl}
                 alt={primaryImage?.alt_text || product.name}
                 loading="lazy"
                 decoding="async"
                 className={`h-full w-full object-cover object-top transition-all duration-700 ease-out ${
-                  secondaryImageUrl
+                  isOutOfStock
+                    ? 'grayscale-[30%] opacity-85'
+                    : secondaryImageUrl && !hoveredColor
                     ? 'group-hover:scale-105 group-hover:opacity-0'
                     : 'group-hover:scale-105'
                 }`}
               />
 
-              {/* Secondary Image: Smooth crossfade transition on hover */}
-              {secondaryImageUrl && (
+              {secondaryImageUrl && !isOutOfStock && !hoveredColor && (
                 <img
                   src={secondaryImageUrl}
-                  alt={secondaryImage?.alt_text || `${product.name} back view`}
+                  alt={secondaryImage?.alt_text || `${product.name} alternate view`}
                   loading="lazy"
                   decoding="async"
                   className="absolute inset-0 h-full w-full object-cover object-top opacity-0 transition-all duration-700 ease-out group-hover:scale-105 group-hover:opacity-100"
@@ -108,16 +166,25 @@ export function ProductCard({ product, currencySymbol = '₹' }: ProductCardProp
               </span>
             </div>
           )}
+
+          {/* Unmistakable Frosted Overlay + Centered OUT OF STOCK Pill */}
+          {isOutOfStock && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-white/55 backdrop-blur-[2px]">
+              <span className="rounded-full bg-[#080808] px-3.5 py-1.5 text-[10px] font-black uppercase tracking-[0.18em] text-white shadow-md">
+                OUT OF STOCK
+              </span>
+            </div>
+          )}
         </Link>
 
         {/* Discount Badge (Top-Left) */}
-        {hasDiscount && discountPercentage > 0 && (
-          <span className="absolute left-2.5 top-2.5 bg-[#080808] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-white rounded-sm shadow-sm">
+        {!isOutOfStock && hasDiscount && discountPercentage > 0 && (
+          <span className="absolute left-2.5 top-2.5 z-10 bg-[#080808] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-white rounded-sm shadow-sm">
             -{discountPercentage}%
           </span>
         )}
 
-        {/* Wishlist Heart Icon (Top-Right matching reference design) */}
+        {/* Wishlist Heart Icon (Top-Right) */}
         <button
           type="button"
           onClick={(e) => {
@@ -126,7 +193,7 @@ export function ProductCard({ product, currencySymbol = '₹' }: ProductCardProp
             toggleWishlist(product.id);
           }}
           aria-label={wishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
-          className="absolute right-2.5 top-2.5 flex h-7 w-7 items-center justify-center rounded-full bg-white/80 text-[#080808] transition hover:bg-white"
+          className="absolute right-2.5 top-2.5 z-20 flex h-7 w-7 items-center justify-center rounded-full bg-white/85 text-[#080808] transition hover:bg-white"
         >
           <Heart
             className={`h-3.5 w-3.5 ${
@@ -136,27 +203,23 @@ export function ProductCard({ product, currencySymbol = '₹' }: ProductCardProp
           />
         </button>
 
-        {/* Quick Add Bar */}
-        {product.stock_quantity > 0 ? (
+        {/* Quick Add Bar (Only when in stock) */}
+        {!isOutOfStock && (
           <button
             type="button"
             onClick={handleQuickAdd}
-            className="absolute bottom-0 left-0 right-0 flex translate-y-full items-center justify-center gap-1.5 bg-[#080808]/95 py-2.5 text-[10px] font-bold uppercase tracking-[0.14em] text-white transition-transform duration-200 group-hover:translate-y-0"
+            className="absolute bottom-0 left-0 right-0 z-20 flex translate-y-full items-center justify-center gap-1.5 bg-[#080808]/95 py-2.5 text-[10px] font-bold uppercase tracking-[0.14em] text-white transition-transform duration-200 group-hover:translate-y-0"
           >
             <ShoppingBag className="h-3 w-3" />
             <span>Quick Add</span>
           </button>
-        ) : (
-          <div className="absolute bottom-0 left-0 right-0 bg-neutral-900/80 py-2 text-center text-[10px] font-bold uppercase tracking-widest text-white">
-            Out of Stock
-          </div>
         )}
       </div>
 
       {/* Product Info */}
       <div className="mt-2 sm:mt-2.5 flex flex-col gap-0.5 sm:gap-1">
         <Link
-          href={`/products/${product.slug}`}
+          href={buildProductHref()}
           className="truncate text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-[#080808] hover:text-[#0066FF] transition-colors"
         >
           {product.name}
@@ -180,27 +243,32 @@ export function ProductCard({ product, currencySymbol = '₹' }: ProductCardProp
           )}
         </div>
 
-        {/* Available Colour Swatches */}
-        {Array.isArray(product.colours) &&
-          product.colours.filter(
-            (c) => c?.name && !/^[*•\-—\s]+$/.test(c.name.trim())
-          ).length > 0 && (
-            <div className="mt-0.5 sm:mt-1 flex items-center gap-1 sm:gap-1.5">
-              {product.colours
-                .filter((c) => c?.name && !/^[*•\-—\s]+$/.test(c.name.trim()))
-                .slice(0, 5)
-                .map((col, idx) => (
-                  <span
-                    key={idx}
-                    title={col.name}
-                    style={{ backgroundColor: col.hex || '#080808' }}
-                    className="h-2.5 w-2.5 sm:h-3 sm:w-3 rounded-full border border-neutral-300"
-                  />
-                ))}
-            </div>
-          )}
+        {/* Clickable Color Swatch Dots (Only colors available in selectedSize when filtering by size) */}
+        {visibleColours.length > 0 && (
+          <div className="mt-0.5 sm:mt-1 flex items-center gap-1.5">
+            {visibleColours.slice(0, 6).map((col, idx) => {
+              const isCurrent =
+                activeColorName.toLowerCase() === col.name.toLowerCase();
+              return (
+                <Link
+                  key={idx}
+                  href={buildProductHref(col.name)}
+                  title={`${col.name}${selectedSize ? ` (Available in ${selectedSize})` : ''}`}
+                  aria-label={`View ${product.name} in ${col.name}`}
+                  onMouseEnter={() => setHoveredColor(col.name)}
+                  onMouseLeave={() => setHoveredColor(null)}
+                  style={{ backgroundColor: col.hex || '#080808' }}
+                  className={`h-3 w-3 sm:h-3.5 sm:w-3.5 rounded-full border transition-transform hover:scale-125 ${
+                    isCurrent
+                      ? 'border-[#080808] ring-1 ring-[#080808] ring-offset-1'
+                      : 'border-neutral-300'
+                  }`}
+                />
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
 }
-

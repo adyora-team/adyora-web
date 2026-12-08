@@ -42,6 +42,31 @@ export function getOptimizedCloudinaryUrl(
 }
 
 /**
+ * Generates a WhatsApp/Instagram-safe Open Graph image URL (`c_limit,w_1000,q_auto:good,f_jpg`)
+ * so social link previews always stay under WhatsApp's file-size limit and load crisply.
+ */
+export function getOgOptimizedCloudinaryUrl(
+  urlOrPublicId: string | undefined | null
+): string {
+  if (!urlOrPublicId) return '';
+  const transform = 'c_limit,w_1000,q_auto:good,f_jpg';
+
+  if (urlOrPublicId.startsWith('http://') || urlOrPublicId.startsWith('https://')) {
+    if (urlOrPublicId.includes('res.cloudinary.com') && urlOrPublicId.includes('/upload/')) {
+      // Strip any existing simple f_auto,q_auto segment before inserting OG transform
+      const cleaned = urlOrPublicId.replace(
+        /\/upload\/(?:f_auto|q_auto[^/]*|c_[^/]*|w_\d+)(?:,(?:f_auto|q_auto[^/]*|c_[^/]*|w_\d+))*\//,
+        '/upload/'
+      );
+      return cleaned.replace('/upload/', `/upload/${transform}/`);
+    }
+    return urlOrPublicId;
+  }
+
+  return `https://res.cloudinary.com/${CLOUD_NAME}/image/upload/${transform}/${urlOrPublicId}`;
+}
+
+/**
  * Generates a SHA-1 signature for authenticated Cloudinary API requests.
  * Must only be invoked on the server.
  */

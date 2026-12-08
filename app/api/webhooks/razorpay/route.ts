@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServiceRoleClient } from '@/utils/supabase/admin';
 import { verifyRazorpayWebhookSignature } from '@/lib/razorpay';
+import {
+  fulfillPaidOrderAtomic,
+  markOrderPaymentFailed,
+} from '@/lib/order-fulfillment';
 import { sendTransactionalEmail } from '@/lib/brevo';
 
 export async function POST(req: NextRequest) {
@@ -10,14 +14,20 @@ export async function POST(req: NextRequest) {
     const eventId = req.headers.get('x-razorpay-event-id') || '';
 
     if (!verifyRazorpayWebhookSignature(rawBody, signature)) {
-      return NextResponse.json({ error: 'Invalid webhook signature' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Invalid webhook signature' },
+        { status: 400 }
+      );
     }
 
     const payload = JSON.parse(rawBody);
     const eventType = String(payload.event || '');
     const paymentEntity = payload?.payload?.payment?.entity;
-    const razorpayOrderId = paymentEntity?.order_id;
-    const razorpayPaymentId = paymentEntity?.id;
+    const orderEntity = payload?.payload?.order?.entity;
+
+    const razorpayOrderId: string =
+      paymentEntity?.order_id || orderEntity?.id || '';
+    const razorpayPaymentId: string = paymentEntity?.id || '';
 
     if (!razorpayOrderId) {
       return NextResponse.json({ received: true });
@@ -25,13 +35,13 @@ export async function POST(req: NextRequest) {
 
     const supabaseAdmin = createServiceRoleClient();
 
-    // Prevent duplicate webhook processing
+    // Prevent duplicate webhook event processing
     if (eventId) {
       const { data: existingEvent } = await supabaseAdmin
         .from('payments')
         .select('id')
         .eq('webhook_event_id', eventId)
-        .single();
+        .maybeSingle();
 
       if (existingEvent) {
         return NextResponse.json({ received: true, duplicate: true });
@@ -42,91 +52,58 @@ export async function POST(req: NextRequest) {
       .from('payments')
       .select('id, order_id, status')
       .eq('razorpay_order_id', razorpayOrderId)
-      .single();
+      .maybeSingle();
 
     if (!paymentRow) {
       return NextResponse.json({ received: true });
     }
 
-    if (eventType === 'payment.captured' && paymentRow.status !== 'captured') {
-      await supabaseAdmin
-        .from('payments')
-        .update({
-          razorpay_payment_id: razorpayPaymentId || '',
-          status: 'captured',
-          webhook_event_id: eventId || null,
-          raw_payload: payload,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', paymentRow.id);
+    // Handle BOTH payment.captured AND order.paid for rock-solid UPI recovery
+    if (eventType === 'payment.captured' || eventType === 'order.paid') {
+      const paidAmountPaise = Number(
+        paymentEntity?.amount ?? orderEntity?.amount_paid ?? 0
+      );
 
-      const { data: order } = await supabaseAdmin
-        .from('orders')
-        .update({
-          payment_status: 'Paid',
-          order_status: 'Confirmed',
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', paymentRow.order_id)
-        .select('*')
-        .single();
+      const result = await fulfillPaidOrderAtomic({
+        orderId: paymentRow.order_id,
+        razorpayOrderId,
+        razorpayPaymentId,
+        paidAmountPaise,
+        webhookEventId: eventId || null,
+        rawPayload: payload,
+        source: 'webhook',
+      });
 
-      if (order) {
-        const formattedTotal = `₹${Number(order.total_amount).toLocaleString('en-IN')}`;
-        const adminAlertEmail =
-          process.env.ADMIN_ALERT_EMAIL || 'adyoraclothing.in@gmail.com';
-        const shippingSummary = order.shipping_address
-          ? `${order.shipping_address.city || ''}, ${order.shipping_address.state || ''} - ${order.shipping_address.postal_code || ''}`.trim()
-          : '';
-
-        await Promise.allSettled([
-          sendTransactionalEmail({
-            toEmail: order.customer_email,
-            toName: order.customer_name,
-            templateType: 'order_confirmation',
-            orderId: order.id,
-            variables: {
-              customerName: order.customer_name,
-              orderNumber: order.order_number,
-              totalAmount: formattedTotal,
-            },
-          }),
-          sendTransactionalEmail({
-            toEmail: adminAlertEmail,
-            toName: 'ADYORA Admin',
-            templateType: 'admin_new_order',
-            orderId: order.id,
-            variables: {
-              customerName: order.customer_name,
-              customerEmail: order.customer_email,
-              customerPhone: order.customer_phone,
-              orderNumber: order.order_number,
-              totalAmount: formattedTotal,
-              shippingAddressSummary: shippingSummary,
-            },
-          }),
-        ]);
+      if (!result.fulfilled) {
+        console.error('Webhook fulfillment rejected:', result.error);
+        // Return 200 for amount mismatch only after logging? Wait: return 200 so Razorpay doesn't retry permanently on fraud mismatch
+        return NextResponse.json({
+          received: true,
+          rejected: true,
+          reason: result.error,
+        });
       }
-    } else if (eventType === 'payment.failed' && paymentRow.status !== 'captured') {
-      await supabaseAdmin
-        .from('payments')
-        .update({
-          razorpay_payment_id: razorpayPaymentId || '',
-          status: 'failed',
-          webhook_event_id: eventId || null,
-          raw_payload: payload,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', paymentRow.id);
 
-      await supabaseAdmin
-        .from('orders')
-        .update({
-          payment_status: 'Failed',
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', paymentRow.order_id);
-    } else if (eventType === 'refund.processed') {
+      return NextResponse.json({
+        received: true,
+        fulfilled: true,
+        alreadyProcessed: Boolean(result.alreadyProcessed),
+      });
+    }
+
+    if (eventType === 'payment.failed') {
+      await markOrderPaymentFailed({
+        orderId: paymentRow.order_id,
+        razorpayOrderId,
+        razorpayPaymentId,
+        webhookEventId: eventId || null,
+        rawPayload: payload,
+      });
+
+      return NextResponse.json({ received: true, status: 'failed' });
+    }
+
+    if (eventType === 'refund.processed') {
       await supabaseAdmin
         .from('payments')
         .update({
@@ -146,8 +123,9 @@ export async function POST(req: NextRequest) {
           updated_at: new Date().toISOString(),
         })
         .eq('id', paymentRow.order_id)
+        .neq('payment_status', 'Refunded')
         .select('*')
-        .single();
+        .maybeSingle();
 
       if (order) {
         await sendTransactionalEmail({
@@ -162,6 +140,8 @@ export async function POST(req: NextRequest) {
           },
         });
       }
+
+      return NextResponse.json({ received: true, status: 'refunded' });
     }
 
     return NextResponse.json({ received: true });
@@ -172,4 +152,3 @@ export async function POST(req: NextRequest) {
     );
   }
 }
-

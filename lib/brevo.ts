@@ -353,7 +353,7 @@ function renderAdyoraEmailTemplate(
   const orderNo = vars.orderNumber || '';
   const total = vars.totalAmount || '';
   const subtotal = vars.subtotal || total;
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.adyoraclothing.in';
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://adyoraclothing.in';
 
   let subject = 'Notification from ADYORA';
   let badgeText = 'CONTEMPORARY STREETWEAR';
