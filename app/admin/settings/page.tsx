@@ -242,7 +242,7 @@ export default function AdminSettingsPage() {
       </div>
 
       {/* Currency, Tax & Shipping */}
-      <div className="border border-[#E5E5E5] bg-white p-6 space-y-5">
+      <div id="shipping" className="scroll-mt-8 border border-[#E5E5E5] bg-white p-6 space-y-5">
         <div className="flex items-center justify-between border-b border-[#E5E5E5] pb-3">
           <div>
             <h2 className="text-sm font-black uppercase tracking-wider text-[#080808]">

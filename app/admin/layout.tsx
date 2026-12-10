@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/utils/supabase/server';
 import { AdminSidebar } from '@/components/admin/AdminSidebar';
+import { AdminChatbot } from '@/components/admin/AdminChatbot';
 
 export default async function AdminLayout({
   children,
@@ -39,6 +40,7 @@ export default async function AdminLayout({
           {children}
         </main>
       </div>
+      <AdminChatbot />
     </div>
   );
 }
