@@ -14,6 +14,7 @@ import {
   ClipboardPaste,
   Copy,
   Sparkles,
+  Layers,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import type {
@@ -30,6 +31,11 @@ import {
   serializeDescriptionWithPdpConfig,
   type ProductPdpConfig,
 } from '@/lib/pdp-config';
+import {
+  parseSingleProductBlock,
+  splitBulkProductBlocks,
+} from '@/lib/product-bulk-parser';
+import { BulkProductImportPanel } from '@/components/admin/BulkProductImportPanel';
 
 const PRODUCT_COPY_PASTE_TEMPLATE = `PRODUCT NAME:
 ADYORA Beige Linen Blend Shirt
@@ -223,6 +229,9 @@ export default function AdminProductsPage() {
   // Smart Copy-Paste Auto-Fill State
   const [pasteBoxText, setPasteBoxText] = useState('');
   const [pasteFeedback, setPasteFeedback] = useState('');
+  const [detectedBulkCount, setDetectedBulkCount] = useState(0);
+  const [showBulkImport, setShowBulkImport] = useState(false);
+  const [bulkInitialText, setBulkInitialText] = useState('');
   const [copiedFormatType, setCopiedFormatType] = useState<
     'sample' | 'blank' | null
   >(null);
@@ -283,6 +292,8 @@ export default function AdminProductsPage() {
   };
 
   const openEditorForProduct = (prod?: Product) => {
+    setShowBulkImport(false);
+    setDetectedBulkCount(0);
     setPasteBoxText('');
     setPasteFeedback('');
     if (!prod) {
@@ -353,144 +364,29 @@ export default function AdminProductsPage() {
   /**
    * Parses BOTH inline Markdown format (`**Product Name:** Value`) AND
    * multi-line Uppercase/Plain format (`PRODUCT NAME:\nValue` & `PRODUCT DESCRIPTION:\n...`)
-   * with 100% accuracy across all 16 product fields.
+   * with 100% accuracy across all 16 product fields. Also detects multi-product bulk paste.
    */
   const parseAndAutoFillProduct = (rawText: string) => {
-    if (!rawText.trim()) return;
-
-    const text = rawText.replace(/\r\n/g, '\n');
-
-    // Matches `LABEL: value on same line` OR `LABEL:\nvalue on next line`
-    const extractField = (labelPattern: string): string => {
-      const regex = new RegExp(
-        `(?:^|\\n)\\s*(?:#+\\s*)?(?:\\*\\*)?${labelPattern}(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?[ \\t]*([^\\n]*)(?:\\n+([^\\n]+))?`,
-        'i'
-      );
-      const m = text.match(regex);
-      if (!m) return '';
-      const sameLine = (m[1] || '').replace(/\*\*$/g, '').trim();
-      if (sameLine) return sameLine;
-      const nextLine = (m[2] || '').replace(/\*\*$/g, '').trim();
-      // Do not treat the next line as a value if it is another field header
-      if (
-        /^(?:#+\s*)?(?:\*\*)?(?:PRODUCT\s+|SKU|CATEGORY|SELLING|ORIGINAL|COST|TOTAL|AVAILABLE|COLOUR|COLOR|PUBLISHED|NEW\s+ARRIVAL|FEATURED|BEST\s+SELLER|ON\s+SALE|SEO\s+)/i.test(
-          nextLine
-        )
-      ) {
-        return '';
-      }
-      return nextLine;
-    };
-
-    const parsedName = extractField('Product\\s+Name');
-    const parsedSlug = extractField('Product\\s+Slug');
-    const parsedSku = extractField('SKU');
-    const parsedCategoryName = extractField('Category');
-    const parsedSellingPrice = extractField('Selling\\s+Price');
-    const parsedOriginalPrice = extractField('Original\\s+Price');
-    const parsedCostPrice = extractField('Cost\\s+Price');
-    const parsedStock = extractField('Total\\s+Stock\\s+Quantity');
-    const parsedSizes = extractField('Available\\s+Sizes');
-    const parsedSeoTitle = extractField('SEO\\s+Title');
-
-    // SEO Description can be on the same line or span multiple lines after `SEO DESCRIPTION:`
-    let parsedSeoDesc = '';
-    const seoDescMatch = text.match(
-      /(?:^|\n)\s*(?:#+\s*)?(?:\*\*)?SEO\s+Description(?:\*\*)?\s*:\s*(?:\*\*)?[ \t]*([\s\S]*?)$/i
-    );
-    if (seoDescMatch?.[1]) {
-      parsedSeoDesc = seoDescMatch[1].trim();
+    if (!rawText.trim()) {
+      setDetectedBulkCount(0);
+      return;
     }
 
-    // Parse Colour Options block (works with `### Colour Options`, `COLOUR OPTIONS:`, inline or multi-line)
-    const parsedColours: ProductColourOption[] = [];
-    const colourBlockMatch = text.match(
-      /(?:^|\n)\s*(?:#+\s*)?(?:\*\*)?Colou?r\s+Options(?:\*\*)?\s*:?[ \t]*\n?([\s\S]*?)(?=\n\s*(?:#+\s*)?(?:\*\*)?(?:Product\s+Status|Published|Product\s+Description|Description|SEO\s+Information|SEO\s+Title)\b|$)/i
+    const blocks = splitBulkProductBlocks(rawText);
+    setDetectedBulkCount(blocks.length > 1 ? blocks.length : 0);
+
+    const parsed = parseSingleProductBlock(
+      blocks[0] || rawText,
+      categories,
+      editing?.category_id || ''
     );
-    if (colourBlockMatch?.[1]) {
-      const lines = colourBlockMatch[1]
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean);
-
-      for (const line of lines) {
-        const cleanedLine = line.replace(/^[-*•]\s*/, '').trim();
-        if (!cleanedLine) continue;
-        const hexMatch = cleanedLine.match(/(#[0-9A-Fa-f]{3,8})/);
-        const hex = hexMatch ? hexMatch[1].toUpperCase() : '#000000';
-        const colourName = cleanedLine
-          .replace(/(#[0-9A-Fa-f]{3,8})/, '')
-          .replace(/[\s—–\-:]+$/, '')
-          .trim();
-
-        if (colourName && !/^[*•\-—\s]+$/.test(colourName)) {
-          parsedColours.push({ name: colourName, hex });
-        }
-      }
-    }
-
-    // Parse Product Status flags
-    const extractStatusFlag = (flagPattern: string): string => {
-      const m = text.match(
-        new RegExp(
-          `(?:^|\\n)\\s*[-*•]?\\s*(?:\\*\\*)?${flagPattern}(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*(Yes|No|True|False)`,
-          'i'
-        )
-      );
-      return m?.[1]?.trim() || '';
-    };
-
-    const publishedRaw = extractStatusFlag('Published(?:\\s*\\(Live\\))?');
-    const newArrivalRaw = extractStatusFlag('New\\s+Arrival');
-    const featuredRaw = extractStatusFlag('Featured');
-    const bestSellerRaw = extractStatusFlag('Best\\s+Seller');
-    const onSaleRaw = extractStatusFlag('On\\s+Sale');
-
-    // Parse Product Description block (works with `### Product Description`, `PRODUCT DESCRIPTION:`, or `DESCRIPTION:`)
-    let parsedDescription = '';
-    const descBlockMatch = text.match(
-      /(?:^|\n)\s*(?:#+\s*)?(?:\*\*)?(?:Product\s+)?Description(?:\*\*)?\s*:?[ \t]*\n?([\s\S]*?)(?=\n\s*(?:#+\s*)?(?:\*\*)?(?:SEO\s+Information|SEO\s+Title)\b|$)/i
-    );
-    if (descBlockMatch?.[1]) {
-      const candidate = descBlockMatch[1]
-        .replace(/^(\s*\*+\s*)+/g, '')
-        .replace(/(\s*\*+\s*)+$/g, '')
-        .replace(/\*\*Details:\*\*/gi, 'Details:')
-        .trim();
-      if (!/^Details:\s*[-•*]?\s*$/i.test(candidate)) {
-        parsedDescription = candidate;
-      }
-    }
 
     setEditing((prev) => {
       if (!prev) return prev;
 
-      let matchedCategoryId = prev.category_id;
-      if (parsedCategoryName) {
-        const cleanCat = parsedCategoryName.toLowerCase().trim();
-        const foundCat = categories.find(
-          (c) =>
-            c.name.toLowerCase().trim() === cleanCat ||
-            c.slug.toLowerCase().trim() ===
-              cleanCat.replace(/[^a-z0-9]+/g, '-')
-        );
-        if (foundCat) {
-          matchedCategoryId = foundCat.id;
-        }
-      }
-
-      const finalName = parsedName || prev.name;
-      const finalSlug =
-        parsedSlug ||
-        (finalName
-          ? finalName
-              .toLowerCase()
-              .replace(/[^a-z0-9]+/g, '-')
-              .replace(/^-|-$/g, '')
-          : prev.slug);
-
-      const origPriceNum = parseNumericPrice(parsedOriginalPrice);
-      const finalSku = parsedSku || prev.sku;
+      const finalName = parsed.name || prev.name;
+      const finalSlug = parsed.slug || prev.slug;
+      const finalSku = parsed.sku || prev.sku;
 
       // If creating new and a product with this exact slug or SKU already exists in the catalogue,
       // link its existing ID and preserve its existing images if none have been uploaded in this session yet
@@ -527,37 +423,30 @@ export default function AdminProductsPage() {
         name: finalName,
         slug: finalSlug,
         sku: finalSku,
-        category_id: matchedCategoryId,
-        selling_price: parsedSellingPrice
-          ? parseNumericPrice(parsedSellingPrice)
-          : prev.selling_price,
-        original_price: parsedOriginalPrice
-          ? origPriceNum > 0
-            ? String(origPriceNum)
-            : ''
-          : prev.original_price,
-        cost_price: parsedCostPrice
-          ? parseNumericPrice(parsedCostPrice)
-          : prev.cost_price,
-        stock_quantity: parsedStock
-          ? Math.round(parseNumericPrice(parsedStock))
-          : prev.stock_quantity,
-        sizesText: parsedSizes || prev.sizesText,
-        colours: parsedColours.length > 0 ? parsedColours : prev.colours,
-        is_published: parseYesNo(publishedRaw, prev.is_published),
-        is_new_arrival: parseYesNo(newArrivalRaw, prev.is_new_arrival),
-        is_featured: parseYesNo(featuredRaw, prev.is_featured),
-        is_best_seller: parseYesNo(bestSellerRaw, prev.is_best_seller),
-        is_sale: parseYesNo(onSaleRaw, prev.is_sale),
-        description: parsedDescription || prev.description,
-        seo_title: parsedSeoTitle || prev.seo_title,
-        seo_description: parsedSeoDesc || prev.seo_description,
+        category_id: parsed.category_id || prev.category_id,
+        selling_price:
+          parsed.selling_price > 0 ? parsed.selling_price : prev.selling_price,
+        original_price: parsed.original_price || prev.original_price,
+        cost_price: parsed.cost_price > 0 ? parsed.cost_price : prev.cost_price,
+        stock_quantity: parsed.stock_quantity,
+        sizesText: parsed.sizesText || prev.sizesText,
+        colours: parsed.colours.length > 0 ? parsed.colours : prev.colours,
+        is_published: parsed.is_published,
+        is_new_arrival: parsed.is_new_arrival,
+        is_featured: parsed.is_featured,
+        is_best_seller: parsed.is_best_seller,
+        is_sale: parsed.is_sale,
+        description: parsed.description || prev.description,
+        seo_title: parsed.seo_title || prev.seo_title,
+        seo_description: parsed.seo_description || prev.seo_description,
         images: preservedImages,
       };
     });
 
     setPasteFeedback(
-      'All 16 product fields (including Product Description, Colours, Category & SEO) have been auto-filled 100%!'
+      blocks.length > 1
+        ? `Detected ${blocks.length} products! Filled #1 below — click "Switch to Bulk Import" to save all ${blocks.length} in exact order.`
+        : 'All 16 product fields (including Product Description, Colours, Category & SEO) have been auto-filled 100%!'
     );
   };
 
@@ -822,19 +711,52 @@ export default function AdminProductsPage() {
             Product Management
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => openEditorForProduct()}
-          className="inline-flex items-center gap-2 bg-[#080808] px-5 py-2.5 text-xs font-extrabold uppercase tracking-wider text-white hover:bg-[#0066FF] transition"
-        >
-          <Plus className="h-4 w-4" /> Add Product
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setEditing(null);
+              setBulkInitialText('');
+              setShowBulkImport(true);
+            }}
+            className="inline-flex items-center gap-2 border-2 border-[#0066FF] bg-[#0066FF]/10 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-[#0066FF] hover:bg-[#0066FF] hover:text-white transition"
+          >
+            <Layers className="h-4 w-4" /> Bulk Paste Products
+          </button>
+          <button
+            type="button"
+            onClick={() => openEditorForProduct()}
+            className="inline-flex items-center gap-2 bg-[#080808] px-5 py-2.5 text-xs font-extrabold uppercase tracking-wider text-white hover:bg-[#0066FF] transition"
+          >
+            <Plus className="h-4 w-4" /> Add Product
+          </button>
+        </div>
       </div>
 
       {statusMsg && (
         <div className="border border-[#0066FF]/30 bg-[#0066FF]/10 px-4 py-3 text-xs font-bold">
           {statusMsg}
         </div>
+      )}
+
+      {/* Bulk Copy-Paste Multi-Product Import Panel */}
+      {showBulkImport && (
+        <BulkProductImportPanel
+          categories={categories}
+          existingProducts={products}
+          initialText={bulkInitialText}
+          onClose={() => {
+            setShowBulkImport(false);
+            setBulkInitialText('');
+          }}
+          onSaved={async (summary) => {
+            await revalidateStorefront();
+            await fetchData();
+            setShowBulkImport(false);
+            setBulkInitialText('');
+            setStatusMsg(summary);
+          }}
+        />
       )}
 
       {/* Product Editor Form */}
@@ -931,17 +853,33 @@ export default function AdminProductsPage() {
                 </span>
               ) : (
                 <span className="text-[11px] text-neutral-400">
-                  Supports both `PRODUCT NAME:\nValue` and `**Product Name:** Value` formats.
+                  Supports both `PRODUCT NAME:\nValue` and `**Product Name:** Value` formats. Paste multiple products to bulk import!
                 </span>
               )}
-              <button
-                type="button"
-                onClick={() => parseAndAutoFillProduct(pasteBoxText)}
-                className="inline-flex items-center gap-1.5 bg-[#080808] px-4 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-white hover:bg-[#0066FF]"
-              >
-                <Sparkles className="h-3 w-3" />
-                <span>Auto-Fill Fields from Text</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {detectedBulkCount > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkInitialText(pasteBoxText);
+                      setEditing(null);
+                      setShowBulkImport(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 bg-[#0066FF] px-4 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-white hover:bg-[#080808]"
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    <span>Switch to Bulk Import ({detectedBulkCount} Products) &rarr;</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => parseAndAutoFillProduct(pasteBoxText)}
+                  className="inline-flex items-center gap-1.5 bg-[#080808] px-4 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-white hover:bg-[#0066FF]"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>Auto-Fill Fields from Text</span>
+                </button>
+              </div>
             </div>
           </div>
 
