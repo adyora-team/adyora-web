@@ -33,7 +33,7 @@ interface BulkProductImportPanelProps {
   existingProducts: Product[];
   initialText?: string;
   onClose: () => void;
-  onSaved: (summaryMessage: string) => Promise<void>;
+  onSaved: (summaryMessage: string, keepOpen?: boolean) => Promise<void>;
 }
 
 export function BulkProductImportPanel({
@@ -149,12 +149,15 @@ export function BulkProductImportPanel({
     }
   };
 
-  const validDraftsCount = drafts.filter((d) => d.name.trim().length > 0).length;
+  const pendingValidDrafts = drafts.filter(
+    (d) => d.status !== 'saved' && d.name.trim().length > 0
+  );
+  const validDraftsCount = pendingValidDrafts.length;
 
   const handleSaveAllInOrder = async () => {
-    const validDrafts = drafts.filter((d) => d.name.trim().length > 0);
+    const validDrafts = pendingValidDrafts;
     if (validDrafts.length === 0) {
-      setPanelNotice('No valid products to save. Make sure every product has a PRODUCT NAME.');
+      setPanelNotice('No unsaved valid products left to save.');
       return;
     }
 
@@ -231,10 +234,12 @@ export function BulkProductImportPanel({
 
         let targetId = draft.existingId;
         if (!targetId) {
+          const safeSlug = slug.replace(/"/g, '');
+          const safeSku = sku.replace(/"/g, '');
           const { data: existingRows } = await supabase
             .from('products')
             .select('id')
-            .or(`slug.eq.${slug},sku.eq.${sku}`)
+            .or(`slug.eq."${safeSlug}",sku.eq."${safeSku}"`)
             .limit(1);
           if (existingRows && existingRows.length > 0) {
             targetId = existingRows[0].id;
@@ -313,10 +318,10 @@ export function BulkProductImportPanel({
     setSavingBulk(false);
 
     if (failedCount === 0) {
-      await onSaved(summary);
+      await onSaved(summary, false);
     } else {
       setPanelNotice(summary);
-      await onSaved(summary);
+      await onSaved(summary, true);
     }
   };
 

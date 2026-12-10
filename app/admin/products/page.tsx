@@ -749,11 +749,13 @@ export default function AdminProductsPage() {
             setShowBulkImport(false);
             setBulkInitialText('');
           }}
-          onSaved={async (summary) => {
+          onSaved={async (summary, keepOpen) => {
             await revalidateStorefront();
             await fetchData();
-            setShowBulkImport(false);
-            setBulkInitialText('');
+            if (!keepOpen) {
+              setShowBulkImport(false);
+              setBulkInitialText('');
+            }
             setStatusMsg(summary);
           }}
         />

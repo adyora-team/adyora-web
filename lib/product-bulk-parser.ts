@@ -179,7 +179,9 @@ export function splitBulkProductBlocks(rawText: string): string[] {
 
   for (let i = 0; i < lines.length; i++) {
     if (
-      /^\s*(?:#+\s*)?(?:\*\*)?Product\s+Name(?:\*\*)?[ \t]*:/i.test(lines[i])
+      /^\s*(?:#+\s*)?(?:\d+[.)]\s*|[-*•]\s*)?(?:\*\*)?Product\s+Name(?:\*\*)?[ \t]*:/i.test(
+        lines[i]
+      )
     ) {
       startIndices.push(i);
     }
@@ -235,7 +237,7 @@ export function parseSingleProductBlock(
   // Horizontal spaces ONLY around `:` so blank lines never swallow the next header into `sameLine`
   const extractField = (labelPattern: string): string => {
     const regex = new RegExp(
-      `(?:^|\\n)[ \\t]*(?:#+[ \\t]*)?(?:\\*\\*)?${labelPattern}(?:\\*\\*)?[ \\t]*:[ \\t]*(?:\\*\\*)?[ \\t]*([^\\n]*)(?:\\n+([^\\n]+))?`,
+      `(?:^|\\n)[ \\t]*(?:#+[ \\t]*)?(?:\\d+[.)][ \\t]*|[-*•][ \\t]*)?(?:\\*\\*)?${labelPattern}(?:\\*\\*)?[ \\t]*:[ \\t]*(?:\\*\\*)?[ \\t]*([^\\n]*)(?:\\n+([^\\n]+))?`,
       'i'
     );
     const m = text.match(regex);
