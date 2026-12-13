@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   Search,
   FileText,
   Check,
+  CheckCheck,
   X,
   Printer,
   Calendar,
@@ -21,6 +22,14 @@ import {
   isTodayIst,
   isYesterdayIst,
 } from '@/lib/date-ist';
+import {
+  ADMIN_READ_ORDERS_EVENT,
+  countUnreadOrders,
+  getReadOrderIds,
+  isOrderUnread,
+  markOrderAsRead,
+  markOrdersAsRead,
+} from '@/lib/admin-order-notifications';
 import type { Order, OrderStatus, PaymentStatus } from '@/types/database';
 
 const ORDER_STATUSES: OrderStatus[] = [
@@ -45,7 +54,8 @@ export default function AdminOrdersPage() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
-  const [dateFilter, setDateFilter] = useState<'ALL' | 'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS'>('ALL');
+  const [dateFilter, setDateFilter] = useState<'ALL' | 'UNREAD' | 'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS'>('ALL');
+  const [readOrderIds, setReadOrderIds] = useState<Set<string>>(new Set());
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [saving, setSaving] = useState(false);
@@ -86,10 +96,36 @@ export default function AdminOrdersPage() {
     }
   };
 
+  const handleMarkOrderRead = useCallback((orderId: string) => {
+    const next = markOrderAsRead(orderId);
+    setReadOrderIds(new Set(next));
+  }, []);
+
+  const handleOpenOrder = useCallback(
+    (order: Order) => {
+      handleMarkOrderRead(order.id);
+      setSelectedOrder({ ...order });
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [handleMarkOrderRead]
+  );
+
+  const handleMarkAllUnreadAsRead = () => {
+    const unreadIds = orders
+      .filter((o) => isOrderUnread(o, readOrderIds))
+      .map((o) => o.id);
+    if (unreadIds.length === 0) return;
+    const next = markOrdersAsRead(unreadIds);
+    setReadOrderIds(new Set(next));
+  };
+
   const handleInlineUpdate = async (
     order: Order,
     patch: { order_status?: OrderStatus; payment_status?: PaymentStatus }
   ) => {
+    handleMarkOrderRead(order.id);
     setUpdatingRowId(order.id);
     setStatusMsg('');
 
@@ -134,20 +170,53 @@ export default function AdminOrdersPage() {
     }
   };
 
-  const fetchOrders = async () => {
-    setLoading(true);
+  const fetchOrders = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     const supabase = createClient();
     const { data } = await supabase
       .from('orders')
       .select('*, order_items(*)')
       .order('created_at', { ascending: false });
     setOrders((data as Order[]) || []);
-    setLoading(false);
-  };
+    if (!silent) setLoading(false);
+  }, []);
 
   useEffect(() => {
+    setReadOrderIds(getReadOrderIds());
     fetchOrders();
-  }, []);
+
+    // Live instant incoming orders sync (Instagram/Facebook inbox style)
+    const supabase = createClient();
+    const channel = supabase
+      .channel('admin-orders-page-live')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'orders',
+        },
+        () => {
+          fetchOrders(true);
+        }
+      )
+      .subscribe();
+
+    const syncReadState = () => {
+      setReadOrderIds(getReadOrderIds());
+    };
+
+    window.addEventListener(ADMIN_READ_ORDERS_EVENT, syncReadState);
+    window.addEventListener('storage', syncReadState);
+
+    return () => {
+      supabase.removeChannel(channel);
+      window.removeEventListener(ADMIN_READ_ORDERS_EVENT, syncReadState);
+      window.removeEventListener('storage', syncReadState);
+    };
+  }, [fetchOrders]);
+
+  const unreadOrdersCount = countUnreadOrders(orders, readOrderIds);
 
   // Strict IST (Asia/Kolkata) calendar day filters — never UTC server midnight
   const countToday = orders.filter((o) => isTodayIst(o.created_at)).length;
@@ -313,7 +382,8 @@ export default function AdminOrdersPage() {
       o.customer_phone.toLowerCase().includes(q);
 
     let matchesDate = true;
-    if (dateFilter === 'TODAY') matchesDate = isTodayIst(o.created_at);
+    if (dateFilter === 'UNREAD') matchesDate = isOrderUnread(o, readOrderIds);
+    else if (dateFilter === 'TODAY') matchesDate = isTodayIst(o.created_at);
     else if (dateFilter === 'YESTERDAY') matchesDate = isYesterdayIst(o.created_at);
     else if (dateFilter === 'LAST_7_DAYS') matchesDate = isLast7DaysIst(o.created_at);
 
@@ -404,9 +474,17 @@ export default function AdminOrdersPage() {
           <p className="text-[10px] font-extrabold uppercase tracking-[0.25em] text-[#0066FF]">
             FULFILLMENT, UPI RECOVERY &amp; DISPATCH (IST)
           </p>
-          <h1 className="mt-1 text-2xl font-black uppercase tracking-tight">
-            Order Management
-          </h1>
+          <div className="mt-1 flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-black uppercase tracking-tight">
+              Order Management
+            </h1>
+            {unreadOrdersCount > 0 && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FF2D2D] px-2.5 py-0.5 text-[11px] font-black uppercase tracking-wider text-white shadow-sm">
+                <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+                {unreadOrdersCount} Unread
+              </span>
+            )}
+          </div>
           <p className="mt-1 text-xs text-neutral-600">
             Verified Paid (All Time):{' '}
             <strong className="text-[#080808]">
@@ -420,6 +498,16 @@ export default function AdminOrdersPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {unreadOrdersCount > 0 && (
+            <button
+              type="button"
+              onClick={handleMarkAllUnreadAsRead}
+              className="inline-flex items-center gap-1.5 border border-red-300 bg-red-50 px-3.5 py-2 text-[11px] font-extrabold uppercase tracking-wider text-red-700 hover:bg-red-600 hover:text-white transition-colors"
+            >
+              <CheckCheck className="h-3.5 w-3.5" />
+              <span>Mark All Read ({unreadOrdersCount})</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={syncingPayments}
@@ -466,6 +554,26 @@ export default function AdminOrdersPage() {
             }`}
           >
             All Dates ({orders.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setDateFilter('UNREAD')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-bold rounded-full border transition-colors ${
+              dateFilter === 'UNREAD'
+                ? 'bg-[#FF2D2D] text-white border-[#FF2D2D]'
+                : unreadOrdersCount > 0
+                ? 'bg-red-50 text-red-700 border-red-300 hover:bg-red-100'
+                : 'bg-neutral-50 text-neutral-500 border-neutral-300 hover:bg-neutral-100'
+            }`}
+          >
+            {unreadOrdersCount > 0 && (
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  dateFilter === 'UNREAD' ? 'bg-white' : 'bg-[#FF2D2D]'
+                }`}
+              />
+            )}
+            Unread ({unreadOrdersCount})
           </button>
           <button
             type="button"
@@ -920,6 +1028,7 @@ export default function AdminOrdersPage() {
               <tbody className="divide-y divide-[#E5E5E5]">
                 {filteredOrders.map((order) => {
                   const isSelected = selectedIds.has(order.id);
+                  const unread = isOrderUnread(order, readOrderIds);
                   const canPrintLabel = isEligibleForLabel(order);
                   const needsPaymentCheck =
                     order.payment_status === 'Pending' ||
@@ -928,8 +1037,12 @@ export default function AdminOrdersPage() {
                   return (
                     <tr
                       key={order.id}
-                      className={`hover:bg-[#F4F4F4]/50 transition-colors ${
-                        isSelected ? 'bg-neutral-50' : ''
+                      className={`transition-colors ${
+                        unread
+                          ? 'bg-red-50/50 hover:bg-red-50 border-l-4 border-l-[#FF2D2D]'
+                          : isSelected
+                          ? 'bg-neutral-50 hover:bg-[#F4F4F4]/50'
+                          : 'hover:bg-[#F4F4F4]/50'
                       }`}
                     >
                       <td className="px-3 py-3 text-center">
@@ -942,7 +1055,25 @@ export default function AdminOrdersPage() {
                         />
                       </td>
                       <td className="px-4 py-3 font-extrabold">
-                        {order.order_number}
+                        <button
+                          type="button"
+                          onClick={() => handleOpenOrder(order)}
+                          className="inline-flex items-center gap-2 text-left hover:text-[#0066FF] transition-colors"
+                          title={unread ? 'Unread order — click to open & mark as read' : 'Open order details'}
+                        >
+                          {unread && (
+                            <span
+                              aria-label="Unread order"
+                              className="inline-block h-2.5 w-2.5 flex-shrink-0 rounded-full bg-[#FF2D2D] shadow-sm"
+                            />
+                          )}
+                          <span>{order.order_number}</span>
+                          {unread && (
+                            <span className="rounded-full bg-[#FF2D2D] px-1.5 py-0.5 text-[9px] font-black uppercase leading-none tracking-wider text-white">
+                              NEW
+                            </span>
+                          )}
+                        </button>
                       </td>
                       <td className="px-4 py-3">
                         <p className="font-bold">{order.customer_name}</p>
@@ -1037,14 +1168,19 @@ export default function AdminOrdersPage() {
                         )}
                         <button
                           type="button"
-                          onClick={() => setSelectedOrder({ ...order })}
-                          className="border border-[#080808] bg-[#080808] px-2.5 py-1 text-[11px] font-bold uppercase text-white hover:bg-[#0066FF]"
+                          onClick={() => handleOpenOrder(order)}
+                          className={`border px-2.5 py-1 text-[11px] font-bold uppercase text-white transition-colors ${
+                            unread
+                              ? 'border-[#FF2D2D] bg-[#FF2D2D] hover:bg-[#080808] hover:border-[#080808]'
+                              : 'border-[#080808] bg-[#080808] hover:bg-[#0066FF] hover:border-[#0066FF]'
+                          }`}
                         >
-                          Manage
+                          {unread ? 'Open' : 'Manage'}
                         </button>
                         <Link
                           href={`/orders/${order.id}/invoice`}
                           target="_blank"
+                          onClick={() => handleMarkOrderRead(order.id)}
                           className="inline-block border border-[#E5E5E5] px-2 py-1 text-[11px] font-bold uppercase hover:bg-neutral-50"
                         >
                           Invoice
@@ -1061,6 +1197,7 @@ export default function AdminOrdersPage() {
                           <Link
                             href={`/admin/orders/${order.id}/label`}
                             target="_blank"
+                            onClick={() => handleMarkOrderRead(order.id)}
                             title="Print Packing & Shipping Label (Thermal 4x6 / A4)"
                             className="inline-flex items-center gap-1 border border-black bg-white px-2 py-1 text-[11px] font-bold uppercase text-black hover:bg-black hover:text-white transition-colors"
                           >

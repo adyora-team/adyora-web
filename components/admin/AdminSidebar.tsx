@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -22,6 +22,12 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import { OFFICIAL_ADYORA_LOGO_URL } from '@/lib/cloudinary';
+import {
+  ADMIN_READ_ORDERS_EVENT,
+  countUnreadOrders,
+  getReadOrderIds,
+  type OrderNotificationRow,
+} from '@/lib/admin-order-notifications';
 
 const ADMIN_NAV = [
   { label: 'Dashboard', href: '/admin', icon: LayoutDashboard },
@@ -42,12 +48,108 @@ export function AdminSidebar({ adminEmail }: { adminEmail: string }) {
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  const [actionableOrders, setActionableOrders] = useState<OrderNotificationRow[]>(
+    []
+  );
+  const [unreadCount, setUnreadCount] = useState<number>(0);
+  const [badgePulse, setBadgePulse] = useState(false);
+  const prevUnreadRef = useRef<number>(0);
+  const ordersRef = useRef<OrderNotificationRow[]>([]);
+
+  const recomputeUnread = useCallback((rows?: OrderNotificationRow[]) => {
+    const source = rows ?? ordersRef.current;
+    const readIds = getReadOrderIds();
+    const nextCount = countUnreadOrders(source, readIds);
+    if (nextCount > prevUnreadRef.current && prevUnreadRef.current >= 0) {
+      setBadgePulse(true);
+      window.setTimeout(() => setBadgePulse(false), 3000);
+    }
+    prevUnreadRef.current = nextCount;
+    setUnreadCount(nextCount);
+  }, []);
+
+  const fetchActionableOrders = useCallback(async () => {
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase
+        .from('orders')
+        .select('id, payment_status, order_status, created_at')
+        .eq('payment_status', 'Paid')
+        .in('order_status', ['Pending', 'Confirmed', 'Processing'])
+        .order('created_at', { ascending: false })
+        .limit(200);
+
+      if (!error && Array.isArray(data)) {
+        const rows = data as OrderNotificationRow[];
+        ordersRef.current = rows;
+        setActionableOrders(rows);
+        recomputeUnread(rows);
+      }
+    } catch {
+      // non-fatal
+    }
+  }, [recomputeUnread]);
+
+  useEffect(() => {
+    fetchActionableOrders();
+
+    const supabase = createClient();
+    const channel = supabase
+      .channel('admin-sidebar-unread-orders')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'orders',
+        },
+        () => {
+          fetchActionableOrders();
+        }
+      )
+      .subscribe();
+
+    const handleReadSync = () => {
+      recomputeUnread();
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        fetchActionableOrders();
+      }
+    };
+
+    // Fallback polling every 25s in case Realtime websocket drops silently
+    const pollInterval = window.setInterval(fetchActionableOrders, 25000);
+
+    window.addEventListener(ADMIN_READ_ORDERS_EVENT, handleReadSync);
+    window.addEventListener('storage', handleReadSync);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    return () => {
+      window.clearInterval(pollInterval);
+      supabase.removeChannel(channel);
+      window.removeEventListener(ADMIN_READ_ORDERS_EVENT, handleReadSync);
+      window.removeEventListener('storage', handleReadSync);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [fetchActionableOrders, recomputeUnread]);
+
+  // Keep state synchronized when actionableOrders updates
+  useEffect(() => {
+    recomputeUnread(actionableOrders);
+  }, [actionableOrders, recomputeUnread]);
+
   const handleLogout = async () => {
     const supabase = createClient();
     await supabase.auth.signOut();
     router.push('/login');
     router.refresh();
   };
+
+  const unreadLabel = unreadCount > 99 ? '99+' : String(unreadCount);
 
   const navContent = (
     <div className="flex h-full flex-col bg-[#080808] text-white">
@@ -78,20 +180,38 @@ export function AdminSidebar({ adminEmail }: { adminEmail: string }) {
             item.href === '/admin'
               ? pathname === '/admin'
               : pathname.startsWith(item.href);
+          const isOrdersTab = item.href === '/admin/orders';
 
           return (
             <Link
               key={item.href}
               href={item.href}
               onClick={() => setMobileOpen(false)}
-              className={`flex items-center gap-3 px-3.5 py-2.5 text-xs font-bold uppercase tracking-wider transition ${
+              className={`flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs font-bold uppercase tracking-wider transition ${
                 isActive
                   ? 'bg-[#0066FF] text-white'
                   : 'text-neutral-300 hover:bg-white/10 hover:text-white'
               }`}
             >
-              <Icon className="h-4 w-4 flex-shrink-0" />
-              <span>{item.label}</span>
+              <span className="flex items-center gap-3 min-w-0">
+                <Icon className="h-4 w-4 flex-shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </span>
+
+              {isOrdersTab && unreadCount > 0 && (
+                <span
+                  title={`${unreadCount} unread order${unreadCount === 1 ? '' : 's'}`}
+                  aria-label={`${unreadCount} unread order${unreadCount === 1 ? '' : 's'}`}
+                  className={`relative ml-auto inline-flex h-5 min-w-[20px] flex-shrink-0 items-center justify-center rounded-full bg-[#FF2D2D] px-1.5 text-[10px] font-black leading-none text-white shadow-sm ring-2 ${
+                    isActive ? 'ring-white/90' : 'ring-[#080808]'
+                  }`}
+                >
+                  {badgePulse && (
+                    <span className="absolute inset-0 rounded-full bg-[#FF2D2D] animate-ping opacity-75" />
+                  )}
+                  <span className="relative">{unreadLabel}</span>
+                </span>
+              )}
             </Link>
           );
         })}
@@ -126,13 +246,31 @@ export function AdminSidebar({ adminEmail }: { adminEmail: string }) {
           alt="ADYORA ADMIN"
           className="h-7 w-auto object-contain"
         />
-        <button
-          type="button"
-          onClick={() => setMobileOpen(true)}
-          className="p-1 text-white"
-        >
-          <Menu className="h-5 w-5" />
-        </button>
+        <div className="flex items-center gap-2">
+          {unreadCount > 0 && (
+            <Link
+              href="/admin/orders"
+              title={`${unreadCount} unread order${unreadCount === 1 ? '' : 's'}`}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#FF2D2D] px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-white shadow-sm"
+            >
+              <ClipboardList className="h-3 w-3" />
+              <span>{unreadLabel}</span>
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            className="relative p-1 text-white"
+            aria-label="Open admin menu"
+          >
+            <Menu className="h-5 w-5" />
+            {unreadCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#FF2D2D] px-1 text-[9px] font-black leading-none text-white ring-2 ring-[#080808]">
+                {unreadLabel}
+              </span>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Desktop Fixed Sidebar */}
@@ -153,4 +291,3 @@ export function AdminSidebar({ adminEmail }: { adminEmail: string }) {
     </>
   );
 }
-
