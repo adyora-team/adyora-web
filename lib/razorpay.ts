@@ -29,9 +29,25 @@ export interface RazorpayPaymentEntity {
   created_at?: number;
 }
 
+/**
+ * Single canonical Razorpay Key ID accessor so server API auth and browser Checkout.js
+ * NEVER use mismatched test/live keys.
+ */
+export function getRazorpayKeyId(): string {
+  return (
+    process.env.RAZORPAY_KEY_ID ||
+    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
+    ''
+  ).trim();
+}
+
+function getRazorpayKeySecret(): string {
+  return (process.env.RAZORPAY_KEY_SECRET || '').trim();
+}
+
 function getRazorpayAuthHeader(): string {
-  const keyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  const keyId = getRazorpayKeyId();
+  const keySecret = getRazorpayKeySecret();
 
   if (!keyId || !keySecret) {
     throw new Error(
@@ -40,6 +56,23 @@ function getRazorpayAuthHeader(): string {
   }
 
   return `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`;
+}
+
+async function parseRazorpayJson(response: Response): Promise<Record<string, unknown>> {
+  const rawText = await response.text();
+  if (!rawText) return {};
+  try {
+    return JSON.parse(rawText) as Record<string, unknown>;
+  } catch {
+    throw new Error(
+      `Razorpay gateway returned an unexpected response (HTTP ${response.status}). Please try again.`
+    );
+  }
+}
+
+function extractRazorpayError(data: Record<string, unknown>, fallback: string): string {
+  const errObj = data?.error as { description?: string; reason?: string } | undefined;
+  return errObj?.description || errObj?.reason || fallback;
 }
 
 /**
@@ -53,7 +86,16 @@ export async function createRazorpayOrder(params: {
   notes?: Record<string, string>;
 }): Promise<RazorpayOrderResponse> {
   const authHeader = getRazorpayAuthHeader();
-  const amountInPaise = Math.round(params.amountInRupees * 100);
+  const amountInPaise = Math.round(Number(params.amountInRupees) * 100);
+
+  if (!Number.isFinite(amountInPaise) || amountInPaise < 100) {
+    throw new Error(
+      'Payable order amount must be at least ₹1.00 to process via Razorpay.'
+    );
+  }
+
+  // Razorpay strictly enforces a 40-character maximum on receipt
+  const safeReceipt = String(params.receipt || `ADY-${Date.now()}`).slice(0, 40);
 
   const response = await fetch('https://api.razorpay.com/v1/orders', {
     method: 'POST',
@@ -63,20 +105,21 @@ export async function createRazorpayOrder(params: {
     },
     body: JSON.stringify({
       amount: amountInPaise,
-      currency: params.currency || 'INR',
-      receipt: params.receipt,
+      currency: (params.currency || 'INR').toUpperCase(),
+      receipt: safeReceipt,
       notes: params.notes || {},
     }),
+    cache: 'no-store',
   });
 
-  const data = await response.json();
+  const data = await parseRazorpayJson(response);
   if (!response.ok) {
     throw new Error(
-      data?.error?.description || 'Failed to create Razorpay payment order.'
+      extractRazorpayError(data, 'Failed to create Razorpay payment order.')
     );
   }
 
-  return data as RazorpayOrderResponse;
+  return data as unknown as RazorpayOrderResponse;
 }
 
 /**
@@ -95,14 +138,65 @@ export async function fetchRazorpayPayment(
     }
   );
 
-  const data = await response.json();
+  const data = await parseRazorpayJson(response);
   if (!response.ok) {
     throw new Error(
-      data?.error?.description || 'Failed to fetch Razorpay payment details.'
+      extractRazorpayError(data, 'Failed to fetch Razorpay payment details.')
     );
   }
 
-  return data as RazorpayPaymentEntity;
+  return data as unknown as RazorpayPaymentEntity;
+}
+
+/**
+ * Captures an authorized Razorpay payment so funds are settled immediately and never auto-refund after 5 days.
+ * Safely returns the latest payment entity if already captured by Razorpay auto-capture.
+ */
+export async function ensureRazorpayPaymentCaptured(
+  payment: RazorpayPaymentEntity
+): Promise<RazorpayPaymentEntity> {
+  if (payment.status === 'captured') {
+    return payment;
+  }
+
+  if (payment.status !== 'authorized') {
+    return payment;
+  }
+
+  try {
+    const authHeader = getRazorpayAuthHeader();
+    const response = await fetch(
+      `https://api.razorpay.com/v1/payments/${encodeURIComponent(payment.id)}/capture`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: authHeader,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          amount: Number(payment.amount),
+          currency: (payment.currency || 'INR').toUpperCase(),
+        }),
+        cache: 'no-store',
+      }
+    );
+
+    const data = await parseRazorpayJson(response);
+    if (response.ok) {
+      return data as unknown as RazorpayPaymentEntity;
+    }
+
+    // If Razorpay auto-capture beat us to it, re-fetch to confirm captured state
+    const errMsg = extractRazorpayError(data, '').toLowerCase();
+    if (errMsg.includes('already been captured')) {
+      return await fetchRazorpayPayment(payment.id);
+    }
+
+    return payment;
+  } catch {
+    // Non-fatal: payment is still authorized; return original entity so valid payment isn't rejected
+    return payment;
+  }
 }
 
 /**
@@ -121,14 +215,15 @@ export async function fetchRazorpayOrderPayments(
     }
   );
 
-  const data = await response.json();
+  const data = await parseRazorpayJson(response);
   if (!response.ok) {
     throw new Error(
-      data?.error?.description || 'Failed to fetch Razorpay order payments.'
+      extractRazorpayError(data, 'Failed to fetch Razorpay order payments.')
     );
   }
 
-  return Array.isArray(data?.items) ? (data.items as RazorpayPaymentEntity[]) : [];
+  const items = (data as { items?: unknown }).items;
+  return Array.isArray(items) ? (items as RazorpayPaymentEntity[]) : [];
 }
 
 /**
@@ -139,7 +234,7 @@ export function verifyRazorpayPaymentSignature(params: {
   razorpayPaymentId: string;
   razorpaySignature: string;
 }): boolean {
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  const keySecret = getRazorpayKeySecret();
   if (
     !keySecret ||
     !params.razorpayOrderId ||
@@ -156,7 +251,7 @@ export function verifyRazorpayPaymentSignature(params: {
     .digest('hex');
 
   const expBuf = Buffer.from(expectedSignature, 'utf8');
-  const sigBuf = Buffer.from(params.razorpaySignature, 'utf8');
+  const sigBuf = Buffer.from(params.razorpaySignature.trim(), 'utf8');
 
   if (expBuf.length !== sigBuf.length) {
     return false;
@@ -176,7 +271,7 @@ export function verifyRazorpayWebhookSignature(
   rawBody: string,
   signatureHeader: string | null
 ): boolean {
-  const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+  const webhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
   if (!webhookSecret || !signatureHeader) return false;
 
   const expectedSignature = crypto
@@ -185,7 +280,7 @@ export function verifyRazorpayWebhookSignature(
     .digest('hex');
 
   const expBuf = Buffer.from(expectedSignature, 'utf8');
-  const sigBuf = Buffer.from(signatureHeader, 'utf8');
+  const sigBuf = Buffer.from(signatureHeader.trim(), 'utf8');
 
   if (expBuf.length !== sigBuf.length) {
     return false;

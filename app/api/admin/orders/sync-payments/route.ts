@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { createClient } from '@/utils/supabase/server';
 import { createServiceRoleClient } from '@/utils/supabase/admin';
-import { fetchRazorpayOrderPayments } from '@/lib/razorpay';
+import {
+  ensureRazorpayPaymentCaptured,
+  fetchRazorpayOrderPayments,
+} from '@/lib/razorpay';
 import {
   fulfillPaidOrderAtomic,
   markOrderPaymentFailed,
@@ -125,12 +128,13 @@ export async function POST(req: NextRequest) {
           );
 
           if (captured) {
+            const finalized = await ensureRazorpayPaymentCaptured(captured);
             const res = await fulfillPaidOrderAtomic({
               orderId: ord.id,
               razorpayOrderId: pRow.razorpay_order_id,
-              razorpayPaymentId: captured.id,
-              paidAmountPaise: Number(captured.amount),
-              rawPayload: captured as unknown as Record<string, unknown>,
+              razorpayPaymentId: finalized.id,
+              paidAmountPaise: Number(finalized.amount),
+              rawPayload: finalized as unknown as Record<string, unknown>,
               source: 'admin_sync',
             });
 

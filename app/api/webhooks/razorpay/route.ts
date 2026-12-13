@@ -24,12 +24,14 @@ export async function POST(req: NextRequest) {
     const eventType = String(payload.event || '');
     const paymentEntity = payload?.payload?.payment?.entity;
     const orderEntity = payload?.payload?.order?.entity;
+    const refundEntity = payload?.payload?.refund?.entity;
 
     const razorpayOrderId: string =
       paymentEntity?.order_id || orderEntity?.id || '';
-    const razorpayPaymentId: string = paymentEntity?.id || '';
+    const razorpayPaymentId: string =
+      paymentEntity?.id || refundEntity?.payment_id || '';
 
-    if (!razorpayOrderId) {
+    if (!razorpayOrderId && !razorpayPaymentId) {
       return NextResponse.json({ received: true });
     }
 
@@ -48,15 +50,31 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const { data: paymentRow } = await supabaseAdmin
-      .from('payments')
-      .select('id, order_id, status')
-      .eq('razorpay_order_id', razorpayOrderId)
-      .maybeSingle();
+    let paymentRow: { id: string; order_id: string; status: string; razorpay_order_id: string } | null = null;
+
+    if (razorpayOrderId) {
+      const { data } = await supabaseAdmin
+        .from('payments')
+        .select('id, order_id, status, razorpay_order_id')
+        .eq('razorpay_order_id', razorpayOrderId)
+        .maybeSingle();
+      paymentRow = data;
+    }
+
+    if (!paymentRow && razorpayPaymentId) {
+      const { data } = await supabaseAdmin
+        .from('payments')
+        .select('id, order_id, status, razorpay_order_id')
+        .eq('razorpay_payment_id', razorpayPaymentId)
+        .maybeSingle();
+      paymentRow = data;
+    }
 
     if (!paymentRow) {
       return NextResponse.json({ received: true });
     }
+
+    const resolvedRzpOrderId = razorpayOrderId || paymentRow.razorpay_order_id;
 
     // Handle BOTH payment.captured AND order.paid for rock-solid UPI recovery
     if (eventType === 'payment.captured' || eventType === 'order.paid') {
@@ -66,7 +84,7 @@ export async function POST(req: NextRequest) {
 
       const result = await fulfillPaidOrderAtomic({
         orderId: paymentRow.order_id,
-        razorpayOrderId,
+        razorpayOrderId: resolvedRzpOrderId,
         razorpayPaymentId,
         paidAmountPaise,
         webhookEventId: eventId || null,
@@ -94,7 +112,7 @@ export async function POST(req: NextRequest) {
     if (eventType === 'payment.failed') {
       await markOrderPaymentFailed({
         orderId: paymentRow.order_id,
-        razorpayOrderId,
+        razorpayOrderId: resolvedRzpOrderId,
         razorpayPaymentId,
         webhookEventId: eventId || null,
         rawPayload: payload,
@@ -128,6 +146,10 @@ export async function POST(req: NextRequest) {
         .maybeSingle();
 
       if (order) {
+        const refundedRupees = refundEntity?.amount
+          ? Math.round((Number(refundEntity.amount) / 100) * 100) / 100
+          : Number(order.total_amount);
+
         await sendTransactionalEmail({
           toEmail: order.customer_email,
           toName: order.customer_name,
@@ -136,7 +158,7 @@ export async function POST(req: NextRequest) {
           variables: {
             customerName: order.customer_name,
             orderNumber: order.order_number,
-            refundAmount: `₹${Number(order.total_amount).toLocaleString('en-IN')}`,
+            refundAmount: `₹${refundedRupees.toLocaleString('en-IN')}`,
           },
         });
       }

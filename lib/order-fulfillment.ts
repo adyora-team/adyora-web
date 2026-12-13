@@ -45,6 +45,22 @@ export async function fulfillPaidOrderAtomic(
     return { fulfilled: false, error: 'Order not found.' };
   }
 
+  // Verify razorpayOrderId strictly belongs to this order in payments table
+  if (params.razorpayOrderId) {
+    const { data: linkedPayment } = await supabaseAdmin
+      .from('payments')
+      .select('id, order_id')
+      .eq('razorpay_order_id', params.razorpayOrderId)
+      .maybeSingle();
+
+    if (linkedPayment && linkedPayment.order_id !== params.orderId) {
+      return {
+        fulfilled: false,
+        error: 'Payment order does not belong to this order.',
+      };
+    }
+  }
+
   const expectedPaise = Math.round(Number(existingOrder.total_amount) * 100);
   if (
     !Number.isFinite(params.paidAmountPaise) ||

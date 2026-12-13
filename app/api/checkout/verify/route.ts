@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { createServiceRoleClient } from '@/utils/supabase/admin';
 import {
+  ensureRazorpayPaymentCaptured,
   fetchRazorpayPayment,
   verifyRazorpayPaymentSignature,
 } from '@/lib/razorpay';
@@ -11,14 +13,30 @@ import {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const orderId = String(body.orderId || '');
-    const razorpayOrderId = String(body.razorpay_order_id || '');
-    const razorpayPaymentId = String(body.razorpay_payment_id || '');
-    const razorpaySignature = String(body.razorpay_signature || '');
+    const orderId = String(body.orderId || '').trim();
+    const razorpayOrderId = String(body.razorpay_order_id || '').trim();
+    const razorpayPaymentId = String(body.razorpay_payment_id || '').trim();
+    const razorpaySignature = String(body.razorpay_signature || '').trim();
 
     if (!orderId || !razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
       return NextResponse.json(
         { error: 'Missing required payment verification parameters.' },
+        { status: 400 }
+      );
+    }
+
+    // 0. Verify razorpayOrderId is strictly bound to this DB orderId before doing anything else
+    const supabaseAdmin = createServiceRoleClient();
+    const { data: paymentRow } = await supabaseAdmin
+      .from('payments')
+      .select('id, order_id, status')
+      .eq('razorpay_order_id', razorpayOrderId)
+      .eq('order_id', orderId)
+      .maybeSingle();
+
+    if (!paymentRow) {
+      return NextResponse.json(
+        { error: 'Payment record does not match this order.' },
         { status: 400 }
       );
     }
@@ -44,7 +62,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 2. Fetch payment directly from Razorpay API to strictly verify paise amount & status
-    const rzpPayment = await fetchRazorpayPayment(razorpayPaymentId);
+    let rzpPayment = await fetchRazorpayPayment(razorpayPaymentId);
 
     if (rzpPayment.order_id !== razorpayOrderId) {
       await markOrderPaymentFailed({
@@ -56,6 +74,11 @@ export async function POST(req: NextRequest) {
         { error: 'Payment does not match this Razorpay order.' },
         { status: 400 }
       );
+    }
+
+    // If Razorpay returned 'authorized' (e.g. manual capture / test mode), capture immediately
+    if (rzpPayment.status === 'authorized') {
+      rzpPayment = await ensureRazorpayPaymentCaptured(rzpPayment);
     }
 
     if (rzpPayment.status !== 'captured' && rzpPayment.status !== 'authorized') {

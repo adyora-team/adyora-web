@@ -20,6 +20,11 @@ import {
 import { createClient } from '@/utils/supabase/client';
 import { getOptimizedCloudinaryUrl } from '@/lib/cloudinary';
 import { formatDateIst } from '@/lib/date-ist';
+import {
+  INDIAN_STATES,
+  INDIAN_UNION_TERRITORIES,
+  normalizeIndianPincode,
+} from '@/lib/indian-states';
 import type {
   CustomerAddress,
   Order,
@@ -556,6 +561,15 @@ export function AccountClient({
                 />
                 <input
                   type="text"
+                  placeholder="Address Line 2 (Landmark, Area - Optional)"
+                  value={addrForm.address_line2}
+                  onChange={(e) =>
+                    setAddrForm({ ...addrForm, address_line2: e.target.value })
+                  }
+                  className="sm:col-span-2 border border-[#E5E5E5] bg-white px-3 py-2 text-xs"
+                />
+                <input
+                  type="text"
                   required
                   placeholder="City *"
                   value={addrForm.city}
@@ -564,23 +578,46 @@ export function AccountClient({
                   }
                   className="border border-[#E5E5E5] bg-white px-3 py-2 text-xs"
                 />
-                <input
-                  type="text"
+                <select
                   required
-                  placeholder="State *"
                   value={addrForm.state}
                   onChange={(e) =>
                     setAddrForm({ ...addrForm, state: e.target.value })
                   }
-                  className="border border-[#E5E5E5] bg-white px-3 py-2 text-xs"
-                />
+                  className={`border border-[#E5E5E5] bg-white px-3 py-2 text-xs ${
+                    !addrForm.state ? 'text-neutral-400' : 'text-[#080808]'
+                  }`}
+                >
+                  <option value="" disabled>
+                    Select State / Union Territory *
+                  </option>
+                  <optgroup label="States (28)">
+                    {INDIAN_STATES.map((st) => (
+                      <option key={st} value={st} className="text-[#080808]">
+                        {st}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Union Territories (8)">
+                    {INDIAN_UNION_TERRITORIES.map((ut) => (
+                      <option key={ut} value={ut} className="text-[#080808]">
+                        {ut}
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
                 <input
                   type="text"
+                  inputMode="numeric"
+                  maxLength={6}
                   required
-                  placeholder="Postal Code *"
+                  placeholder="6-Digit PIN Code *"
                   value={addrForm.postal_code}
                   onChange={(e) =>
-                    setAddrForm({ ...addrForm, postal_code: e.target.value })
+                    setAddrForm({
+                      ...addrForm,
+                      postal_code: normalizeIndianPincode(e.target.value),
+                    })
                   }
                   className="border border-[#E5E5E5] bg-white px-3 py-2 text-xs"
                 />
